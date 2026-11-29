@@ -1,0 +1,6 @@
+{
+  "name": "SPARE DZ — سبير الجزائر",
+  "description": "UI/UX Case Study and interactive RTL/FR screen set for SPARE DZ (سبير الجزائر), an Algerian automotive maintenance, flatbed towing, and spare parts platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+@theme {
+  --font-arabic: "IBM Plex Sans Arabic", "Inter", system-ui, sans-serif;
+  --font-latin: "Inter", "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --abbas-navy-950: #15182C;
+  --abbas-navy-900: #1E223D;
+  --abbas-navy-800: #192A57;
+  --abbas-navy-700: #263A6E;
+  --abbas-coral-500: #E85A50;
+  --abbas-coral-600: #D1473D;
+  --abbas-surface-light: #F7F8FA;
+  --abbas-border-hairline: #E2E7F0;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-arabic);
+  }
+
+  html[dir="ltr"] {
+    font-family: var(--font-latin);
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+.tabular-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom thin scrollbar for phone mockup viewports */
+.phone-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+
+.phone-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.phone-scroll::-webkit-scrollbar-thumb {
+  background: rgba(30, 34, 61, 0.16);
+  border-radius: 9999px;
+}

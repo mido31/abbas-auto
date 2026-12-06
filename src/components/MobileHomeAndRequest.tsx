@@ -18,6 +18,8 @@ import {
   Car,
   User,
   Navigation,
+  Loader2,
+  AlertCircle,
 } from 'lucide-react';
 import {
   IMAGES,
@@ -27,6 +29,10 @@ import {
   formatDzd,
   type Lang,
 } from '../data/abbasAutoData';
+import {
+  createServiceRequest,
+  type ServiceRequest,
+} from '../services/apiService';
 import { PhoneFrame } from './PhoneFrame';
 import { ResilientImage } from './ResilientImage';
 
@@ -62,6 +68,9 @@ export function MobileHomeAndRequest({ lang, onJumpToTracking }: MobileHomeAndRe
   });
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('edahabia');
   const [orderConfirmed, setOrderConfirmed] = useState(false);
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [orderError, setOrderError] = useState<string | null>(null);
+  const [savedOrder, setSavedOrder] = useState<ServiceRequest | null>(null);
 
   const selectedVehicle = VEHICLES.find((v) => v.id === vehicleId) || VEHICLES[0];
   const selectedPoint = WILAYA_POINTS.find((w) => w.id === wilayaId) || WILAYA_POINTS[0];
@@ -441,16 +450,48 @@ export function MobileHomeAndRequest({ lang, onJumpToTracking }: MobileHomeAndRe
                   )}
                   <button
                     type="button"
-                    onClick={() => {
+                    disabled={submittingOrder}
+                    onClick={async () => {
                       if (step < 4) {
+                        setOrderError(null);
                         setStep((s) => (s + 1) as 1 | 2 | 3 | 4);
-                      } else {
+                        return;
+                      }
+                      setSubmittingOrder(true);
+                      setOrderError(null);
+                      try {
+                        const created = await createServiceRequest({
+                          serviceType,
+                          vehicleId: selectedVehicle.id,
+                          vehicleName: selectedVehicle.name,
+                          flatbedType,
+                          wilayaId: selectedPoint.id,
+                          locationLabel: selectedPoint.commune[lang],
+                          paymentMethod,
+                          totalDzd,
+                        });
+                        setSavedOrder(created);
                         setOrderConfirmed(true);
+                      } catch (err) {
+                        setOrderError(
+                          err instanceof Error
+                            ? err.message
+                            : isAr
+                              ? 'تعذر حفظ الطلب حالياً، حاول مجدداً.'
+                              : 'Impossible d’enregistrer la demande, réessayez.'
+                        );
+                      } finally {
+                        setSubmittingOrder(false);
                       }
                     }}
-                    className="flex-1 h-11 rounded-xl bg-[#E85A50] hover:bg-[#D1473D] text-white text-xs font-bold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="flex-1 h-11 rounded-xl bg-[#E85A50] hover:bg-[#D1473D] disabled:opacity-60 text-white text-xs font-bold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    {step < 4 ? (
+                    {submittingOrder ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                        <span>{isAr ? 'جاري إرسال الطلب...' : 'Envoi en cours...'}</span>
+                      </>
+                    ) : step < 4 ? (
                       <>
                         <span>{isAr ? 'المتابعة للخطوة التالية' : 'Continuer'}</span>
                         <ForwardChevron className="w-4 h-4" aria-hidden="true" />
@@ -470,6 +511,8 @@ export function MobileHomeAndRequest({ lang, onJumpToTracking }: MobileHomeAndRe
                     type="button"
                     onClick={() => {
                       setOrderConfirmed(false);
+                      setSavedOrder(null);
+                      setOrderError(null);
                       setStep(1);
                     }}
                     className="w-full h-11 rounded-xl bg-[#1E223D] hover:bg-[#192A57] text-white text-xs font-bold transition-colors cursor-pointer"
@@ -548,13 +591,23 @@ export function MobileHomeAndRequest({ lang, onJumpToTracking }: MobileHomeAndRe
 
             {/* Step Body Content */}
             <div className="p-4 space-y-3.5">
+              {orderError && (
+                <div
+                  role="alert"
+                  className="rounded-xl bg-[#E85A50]/10 border border-[#E85A50]/30 p-3 flex items-start gap-2 text-xs text-[#B91C1C]"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{orderError}</span>
+                </div>
+              )}
+
               {orderConfirmed ? (
                 <div className="rounded-2xl bg-white border border-[#E2E7F0] p-5 text-center space-y-3">
                   <div className="w-12 h-12 rounded-full bg-[#0F8A5F]/12 text-[#0F8A5F] mx-auto flex items-center justify-center">
                     <Check className="w-6 h-6" aria-hidden="true" />
                   </div>
                   <h5 className="text-base font-bold text-[#14182B]">
-                    {isAr ? 'تم تسجيل طلبك بنجاح!' : 'Demande confirmée avec succès !'}
+                    {isAr ? 'تم تسجيل طلبك وحفظه بنجاح!' : 'Demande enregistrée avec succès !'}
                   </h5>
                   <p className="text-xs text-[#5A657D] leading-relaxed">
                     {isAr
@@ -565,12 +618,14 @@ export function MobileHomeAndRequest({ lang, onJumpToTracking }: MobileHomeAndRe
                     <div className="flex justify-between">
                       <span className="text-[#5A657D]">{isAr ? 'رقم الطلب' : 'Référence'}</span>
                       <span className="font-mono font-semibold text-[#14182B]" dir="ltr">
-                        #AA-90482
+                        {savedOrder?.reference || '#AA-90482'}
                       </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-[#5A657D]">{isAr ? 'المركبة' : 'Véhicule'}</span>
-                      <span className="font-semibold text-[#14182B]">{selectedVehicle.name}</span>
+                      <span className="font-semibold text-[#14182B]">
+                        {savedOrder?.vehicleName || selectedVehicle.name}
+                      </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-[#5A657D]">{isAr ? 'الإجمالي الثابت' : 'Total fixe'}</span>

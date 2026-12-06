@@ -1,0 +1,108 @@
+{
+  "vehicles": [
+    {
+      "id": "symbol-2019",
+      "name": "Renault Symbol",
+      "year": 2019,
+      "engine": {
+        "ar": "1.6 MPI + سيرغاز (GPL)",
+        "fr": "1.6 MPI + GPL (Sirghaz)"
+      },
+      "fuelTag": {
+        "ar": "بنزين / GPL",
+        "fr": "Essence / GPL"
+      },
+      "plate": "08412-119-31",
+      "vin": "VF1L8SR0H62849103",
+      "mileageKm": 114200,
+      "nextServiceKm": 120000,
+      "controlTechniqueDate": {
+        "ar": "أكتوبر 2026",
+        "fr": "Octobre 2026"
+      },
+      "bodyType": "sedan"
+    },
+    {
+      "id": "clio5-2021",
+      "name": "Renault Clio 5",
+      "year": 2021,
+      "engine": {
+        "ar": "1.0 TCe بنزين",
+        "fr": "1.0 TCe Essence"
+      },
+      "fuelTag": {
+        "ar": "بنزين",
+        "fr": "Essence"
+      },
+      "plate": "00123-121-16",
+      "vin": "VF1RJA00567120488",
+      "mileageKm": 58400,
+      "nextServiceKm": 60000,
+      "controlTechniqueDate": {
+        "ar": "جوان 2027",
+        "fr": "Juin 2027"
+      },
+      "bodyType": "hatchback"
+    },
+    {
+      "id": "golf7-2018",
+      "name": "Volkswagen Golf 7",
+      "year": 2018,
+      "engine": {
+        "ar": "2.0 TDI ديزل",
+        "fr": "2.0 TDI Diesel"
+      },
+      "fuelTag": {
+        "ar": "مازوت / ديزل",
+        "fr": "Diesel"
+      },
+      "plate": "14905-118-31",
+      "vin": "WVWZZZAUZJP519244",
+      "mileageKm": 142800,
+      "nextServiceKm": 150000,
+      "controlTechniqueDate": {
+        "ar": "جانفي 2027",
+        "fr": "Janvier 2027"
+      },
+      "bodyType": "hatchback"
+    },
+    {
+      "id": "i10-2021",
+      "name": "Hyundai Grand i10",
+      "year": 2021,
+      "engine": {
+        "ar": "1.2 MPI + سيرغاز (GPL)",
+        "fr": "1.2 MPI + GPL"
+      },
+      "fuelTag": {
+        "ar": "بنزين / GPL",
+        "fr": "Essence / GPL"
+      },
+      "plate": "03219-121-31",
+      "vin": "MALB251CLMM184029",
+      "mileageKm": 49300,
+      "nextServiceKm": 50000,
+      "controlTechniqueDate": {
+        "ar": "مارس 2027",
+        "fr": "Mars 2027"
+      },
+      "bodyType": "compact"
+    }
+  ],
+  "requests": [
+    {
+      "id": "req-seed-1",
+      "reference": "#AA-90481",
+      "serviceType": "towing",
+      "vehicleId": "symbol-2019",
+      "vehicleName": "Renault Symbol",
+      "flatbedType": "hydraulic",
+      "wilayaId": "oran-bir-djir",
+      "locationLabel": "وهران - بئر الجير (طريق الألفية)",
+      "paymentMethod": "edahabia",
+      "totalDzd": 4100,
+      "status": "en_route",
+      "createdAt": "2026-12-06T09:15:00.000Z"
+    }
+  ]
+}

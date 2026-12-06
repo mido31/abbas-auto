@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Check,
   ShieldAlert,
@@ -11,6 +11,10 @@ import {
   MapPin,
   ChevronDown,
   Clock,
+  Loader2,
+  AlertCircle,
+  Trash2,
+  Gauge,
 } from 'lucide-react';
 import {
   HISTORY_RECORDS,
@@ -22,6 +26,12 @@ import {
   type PartTier,
   type Vehicle,
 } from '../data/abbasAutoData';
+import {
+  getVehicles,
+  createVehicle,
+  updateVehicle,
+  deleteVehicle,
+} from '../services/apiService';
 import { PhoneFrame } from './PhoneFrame';
 import { ResilientImage } from './ResilientImage';
 
@@ -51,8 +61,13 @@ export function InspectionAndGarage({
   });
   const [quoteApproved, setQuoteApproved] = useState(false);
 
-  // Screen 04: My Garage, Live Tracking & Digital History state
+  // Screen 04: My Garage, Live Tracking & Digital History state (API-backed)
   const [vehicles, setVehicles] = useState<Vehicle[]>(VEHICLES);
+  const [vehiclesLoading, setVehiclesLoading] = useState(true);
+  const [vehiclesError, setVehiclesError] = useState<string | null>(null);
+  const [savingVehicle, setSavingVehicle] = useState(false);
+  const [mutatingVehicleId, setMutatingVehicleId] = useState<string | null>(null);
+
   const [activeVehicleId, setActiveVehicleId] = useState<string>(VEHICLES[0].id);
   const [showAddCar, setShowAddCar] = useState(false);
   const [newCarName, setNewCarName] = useState('');
@@ -62,6 +77,28 @@ export function InspectionAndGarage({
   const [trackingStage, setTrackingStage] = useState<0 | 1 | 2 | 3>(1);
   const [driverNotice, setDriverNotice] = useState<string | null>(null);
   const [expandedInvoice, setExpandedInvoice] = useState<string>(HISTORY_RECORDS[0].id);
+
+  const loadVehicles = useCallback(async () => {
+    setVehiclesLoading(true);
+    setVehiclesError(null);
+    try {
+      const list = await getVehicles();
+      setVehicles(list);
+      if (list.length > 0) {
+        setActiveVehicleId((curr) => (list.some((v) => v.id === curr) ? curr : list[0].id));
+      }
+    } catch (err) {
+      setVehiclesError(
+        err instanceof Error ? err.message : 'تعذر تحميل قائمة السيارات من الخادم.'
+      );
+    } finally {
+      setVehiclesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadVehicles();
+  }, [loadVehicles]);
 
   // Calculate Inspection Quote Total live
   const activeInspectionItems = INSPECTION_ITEMS.filter(
@@ -91,31 +128,64 @@ export function InspectionAndGarage({
     },
   };
 
-  const handleAddCar = () => {
+  const handleAddCar = async () => {
     if (!newCarName.trim()) return;
-    const fuelLabels = {
-      gpl: { ar: 'بنزين / GPL', fr: 'Essence / GPL' },
-      essence: { ar: 'بنزين', fr: 'Essence' },
-      diesel: { ar: 'ديزل', fr: 'Diesel' },
-    };
-    const added: Vehicle = {
-      id: `custom-${Date.now()}`,
-      name: newCarName.trim(),
-      year: 2022,
-      engine: fuelLabels[newCarFuel],
-      fuelTag: fuelLabels[newCarFuel],
-      plate: newCarPlate.trim() || '09142-122-16',
-      vin: 'VF1CUSTOM2026DZ01',
-      mileageKm: 42000,
-      nextServiceKm: 50000,
-      controlTechniqueDate: { ar: 'ديسمبر 2027', fr: 'Décembre 2027' },
-      bodyType: 'hatchback',
-    };
-    setVehicles((prev) => [added, ...prev]);
-    setActiveVehicleId(added.id);
-    setNewCarName('');
-    setNewCarPlate('');
-    setShowAddCar(false);
+    setSavingVehicle(true);
+    setVehiclesError(null);
+    try {
+      const added = await createVehicle({
+        name: newCarName.trim(),
+        plate: newCarPlate.trim() || undefined,
+        fuel: newCarFuel,
+      });
+      setVehicles((prev) => [added, ...prev]);
+      setActiveVehicleId(added.id);
+      setNewCarName('');
+      setNewCarPlate('');
+      setShowAddCar(false);
+    } catch (err) {
+      setVehiclesError(
+        err instanceof Error ? err.message : 'تعذر حفظ السيارة، حاول مرة أخرى.'
+      );
+    } finally {
+      setSavingVehicle(false);
+    }
+  };
+
+  const handleBumpMileage = async (car: Vehicle) => {
+    setMutatingVehicleId(car.id);
+    setVehiclesError(null);
+    try {
+      const updated = await updateVehicle(car.id, { mileageKm: car.mileageKm + 1000 });
+      setVehicles((prev) => prev.map((v) => (v.id === car.id ? updated : v)));
+    } catch (err) {
+      setVehiclesError(
+        err instanceof Error ? err.message : 'تعذر تحديث عداد المسافة.'
+      );
+    } finally {
+      setMutatingVehicleId(null);
+    }
+  };
+
+  const handleDeleteCar = async (id: string) => {
+    setMutatingVehicleId(id);
+    setVehiclesError(null);
+    try {
+      await deleteVehicle(id);
+      setVehicles((prev) => {
+        const next = prev.filter((v) => v.id !== id);
+        if (activeVehicleId === id && next.length > 0) {
+          setActiveVehicleId(next[0].id);
+        }
+        return next;
+      });
+    } catch (err) {
+      setVehiclesError(
+        err instanceof Error ? err.message : 'تعذر حذف السيارة من كراجي.'
+      );
+    } finally {
+      setMutatingVehicleId(null);
+    }
   };
 
   const trackingSteps = [
@@ -494,81 +564,160 @@ export function InspectionAndGarage({
                       </div>
                       <button
                         type="button"
+                        disabled={savingVehicle || !newCarName.trim()}
                         onClick={handleAddCar}
-                        className="w-full h-9 rounded-lg bg-[#192A57] text-white text-xs font-semibold cursor-pointer"
+                        className="w-full h-9 rounded-lg bg-[#192A57] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer inline-flex items-center justify-center gap-1.5"
                       >
+                        {savingVehicle && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
                         {isAr ? 'حفظ في كراجي' : 'Enregistrer dans Mon Garage'}
                       </button>
                     </div>
                   )}
 
-                  <div className="space-y-2.5">
-                    {vehicles.map((car) => {
-                      const active = car.id === activeVehicleId;
-                      const remainingKm = Math.max(0, car.nextServiceKm - car.mileageKm);
-                      return (
-                        <button
-                          key={car.id}
-                          type="button"
-                          onClick={() => setActiveVehicleId(car.id)}
-                          className={`w-full text-start rounded-xl p-3.5 border transition-all cursor-pointer ${
-                            active
-                              ? 'bg-[#192A57] text-white border-[#192A57]'
-                              : 'bg-white text-[#14182B] border-[#E2E7F0] hover:border-[#192A57]/40'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-2.5">
-                              <div
-                                className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-                                  active ? 'bg-[#E85A50] text-white' : 'bg-[#F7F8FA] text-[#192A57]'
-                                }`}
-                              >
-                                <Car className="w-4 h-4" aria-hidden="true" />
-                              </div>
-                              <div>
-                                <p className="text-xs font-bold">
-                                  {car.name} <span className="font-mono font-normal opacity-75">{car.year}</span>
-                                </p>
-                                <p
-                                  className={`text-[11px] flex items-center gap-1 mt-0.5 ${
-                                    active ? 'text-white/80' : 'text-[#5A657D]'
-                                  }`}
-                                >
-                                  <Fuel className="w-3 h-3" aria-hidden="true" />
-                                  {car.engine[lang]}
-                                </p>
-                              </div>
-                            </div>
-                            {/* Authentic Algerian Plate Style */}
-                            <span
-                              dir="ltr"
-                              className="px-2 py-0.5 rounded bg-[#FACC15] text-[#14182B] font-mono text-[10px] font-bold tabular-num shrink-0"
-                            >
-                              {car.plate}
-                            </span>
-                          </div>
+                  {vehiclesError && (
+                    <div
+                      role="alert"
+                      className="rounded-xl bg-[#E85A50]/10 border border-[#E85A50]/30 p-2.5 flex items-center justify-between gap-2 text-[11px] text-[#B91C1C]"
+                    >
+                      <span className="inline-flex items-center gap-1.5 min-w-0">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{vehiclesError}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={loadVehicles}
+                        className="font-bold underline shrink-0 cursor-pointer"
+                      >
+                        {isAr ? 'إعادة' : 'Réessayer'}
+                      </button>
+                    </div>
+                  )}
 
+                  {vehiclesLoading ? (
+                    <div className="py-8 flex flex-col items-center justify-center gap-2 text-xs text-[#5A657D]">
+                      <Loader2 className="w-5 h-5 animate-spin text-[#E85A50]" aria-hidden="true" />
+                      <span>{isAr ? 'جاري تحميل سياراتك...' : 'Chargement de vos véhicules...'}</span>
+                    </div>
+                  ) : vehicles.length === 0 ? (
+                    <div className="rounded-xl bg-white border border-dashed border-[#CBD5E1] p-5 text-center text-xs text-[#5A657D]">
+                      {isAr
+                        ? 'لا توجد سيارات مسجلة بعد — اضغط على "إضافة سيارة" للبدء.'
+                        : 'Aucun véhicule enregistré — cliquez sur Ajouter.'}
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {vehicles.map((car) => {
+                        const active = car.id === activeVehicleId;
+                        const isMutating = mutatingVehicleId === car.id;
+                        const remainingKm = Math.max(0, car.nextServiceKm - car.mileageKm);
+                        return (
                           <div
-                            className={`mt-3 pt-2.5 border-t grid grid-cols-2 gap-2 text-[10px] ${
-                              active ? 'border-white/15 text-white/80' : 'border-[#EEF1F6] text-[#5A657D]'
+                            key={car.id}
+                            onClick={() => setActiveVehicleId(car.id)}
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setActiveVehicleId(car.id);
+                              }
+                            }}
+                            className={`w-full text-start rounded-xl p-3.5 border transition-all cursor-pointer ${
+                              active
+                                ? 'bg-[#192A57] text-white border-[#192A57]'
+                                : 'bg-white text-[#14182B] border-[#E2E7F0] hover:border-[#192A57]/40'
                             }`}
                           >
-                            <div>
-                              <span className="block opacity-75">{isAr ? 'الفيدونج القادم بعد' : 'Prochaine vidange'}</span>
-                              <span className="font-mono font-bold tabular-num text-xs">
-                                {remainingKm.toLocaleString('fr-DZ')} km
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div
+                                  className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                                    active ? 'bg-[#E85A50] text-white' : 'bg-[#F7F8FA] text-[#192A57]'
+                                  }`}
+                                >
+                                  <Car className="w-4 h-4" aria-hidden="true" />
+                                </div>
+                                <div>
+                                  <p className="text-xs font-bold">
+                                    {car.name} <span className="font-mono font-normal opacity-75">{car.year}</span>
+                                  </p>
+                                  <p
+                                    className={`text-[11px] flex items-center gap-1 mt-0.5 ${
+                                      active ? 'text-white/80' : 'text-[#5A657D]'
+                                    }`}
+                                  >
+                                    <Fuel className="w-3 h-3" aria-hidden="true" />
+                                    {car.engine[lang]}
+                                  </p>
+                                </div>
+                              </div>
+                              {/* Authentic Algerian Plate Style */}
+                              <span
+                                dir="ltr"
+                                className="px-2 py-0.5 rounded bg-[#FACC15] text-[#14182B] font-mono text-[10px] font-bold tabular-num shrink-0"
+                              >
+                                {car.plate}
                               </span>
                             </div>
-                            <div>
-                              <span className="block opacity-75">{isAr ? 'المراقبة التقنية' : 'Contrôle technique'}</span>
-                              <span className="font-semibold text-xs">{car.controlTechniqueDate[lang]}</span>
+
+                            <div
+                              className={`mt-3 pt-2.5 border-t grid grid-cols-2 gap-2 text-[10px] ${
+                                active ? 'border-white/15 text-white/80' : 'border-[#EEF1F6] text-[#5A657D]'
+                              }`}
+                            >
+                              <div>
+                                <span className="block opacity-75">{isAr ? 'الفيدونج القادم بعد' : 'Prochaine vidange'}</span>
+                                <span className="font-mono font-bold tabular-num text-xs">
+                                  {remainingKm.toLocaleString('fr-DZ')} km
+                                </span>
+                              </div>
+                              <div>
+                                <span className="block opacity-75">{isAr ? 'المراقبة التقنية' : 'Contrôle technique'}</span>
+                                <span className="font-semibold text-xs">{car.controlTechniqueDate[lang]}</span>
+                              </div>
+                            </div>
+
+                            {/* Quick CRUD actions (PATCH mileage & DELETE vehicle) */}
+                            <div
+                              className={`mt-2.5 pt-2 border-t flex items-center justify-between gap-2 text-[10px] ${
+                                active ? 'border-white/15' : 'border-[#EEF1F6]'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                disabled={isMutating}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleBumpMileage(car);
+                                }}
+                                className={`inline-flex items-center gap-1 font-semibold cursor-pointer disabled:opacity-50 ${
+                                  active ? 'text-[#F4A09A] hover:text-white' : 'text-[#192A57] hover:text-[#E85A50]'
+                                }`}
+                              >
+                                <Gauge className="w-3 h-3" aria-hidden="true" />
+                                {isAr ? '+1,000 كم (تحديث العداد)' : '+1 000 km'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isMutating}
+                                aria-label={isAr ? `حذف ${car.name}` : `Supprimer ${car.name}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteCar(car.id);
+                                }}
+                                className={`inline-flex items-center gap-1 font-semibold cursor-pointer disabled:opacity-50 ${
+                                  active ? 'text-white/70 hover:text-[#F4A09A]' : 'text-[#5A657D] hover:text-[#E85A50]'
+                                }`}
+                              >
+                                <Trash2 className="w-3 h-3" aria-hidden="true" />
+                                {isAr ? 'حذف' : 'Retirer'}
+                              </button>
                             </div>
                           </div>
-                        </button>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </>
               )}
 

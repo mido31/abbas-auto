@@ -41,9 +41,46 @@ export interface ServiceRequestRecord {
   createdAt: string;
 }
 
+export type ChargilyPaymentMethod = 'edahabia' | 'cib';
+export type ChargilyPaymentStatus = 'pending' | 'paid' | 'failed' | 'canceled' | 'expired';
+
+export interface ChargilyPaymentRecord {
+  checkoutId: string;
+  orderId: string;
+  orderReference: string;
+  amountDzd: number;
+  paymentMethod: ChargilyPaymentMethod;
+  mode: 'test' | 'live';
+  status: ChargilyPaymentStatus;
+  checkoutUrl: string;
+  description: string;
+  createdAt: string;
+  updatedAt: string;
+  paidAt?: string;
+}
+
+export type NotificationChannel = 'whatsapp' | 'sms';
+export type NotificationEvent = 'dispatched' | 'arrived' | 'quote_ready' | 'completed';
+
+export interface NotificationRecord {
+  id: string;
+  phone: string;
+  channel: NotificationChannel;
+  event: NotificationEvent;
+  reference: string;
+  message: string;
+  deliveryMode: 'twilio' | 'direct_link';
+  providerSid?: string;
+  whatsappUrl: string;
+  smsUrl: string;
+  createdAt: string;
+}
+
 interface DatabaseSchema {
   vehicles: VehicleRecord[];
   requests: ServiceRequestRecord[];
+  payments: ChargilyPaymentRecord[];
+  notifications: NotificationRecord[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -120,6 +157,8 @@ const SEED_DATA: DatabaseSchema = {
       createdAt: '2026-12-06T09:15:00.000Z',
     },
   ],
+  payments: [],
+  notifications: [],
 };
 
 // Simple write queue to keep concurrent JSON writes safe
@@ -141,6 +180,8 @@ export async function readDb(): Promise<DatabaseSchema> {
   return {
     vehicles: Array.isArray(parsed.vehicles) ? parsed.vehicles : SEED_DATA.vehicles,
     requests: Array.isArray(parsed.requests) ? parsed.requests : SEED_DATA.requests,
+    payments: Array.isArray(parsed.payments) ? parsed.payments : [],
+    notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
   };
 }
 

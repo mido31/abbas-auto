@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Check,
   ShieldAlert,
@@ -15,6 +16,10 @@ import {
   AlertCircle,
   Trash2,
   Gauge,
+  CreditCard,
+  ExternalLink,
+  Camera,
+  RefreshCw,
 } from 'lucide-react';
 import {
   HISTORY_RECORDS,
@@ -27,11 +32,33 @@ import {
   type Vehicle,
 } from '../data/abbasAutoData';
 import {
+  createChargilyCheckout,
+  getChargilyCheckoutStatus,
   getVehicles,
   createVehicle,
   updateVehicle,
   deleteVehicle,
+  uploadPhoto,
+  type ChargilyCheckoutRecord,
+  type ChargilyMethod,
 } from '../services/apiService';
+import {
+  addFirestoreVehicle,
+  createFirestoreInspection,
+  deleteFirestoreVehicle,
+  saveFirestorePaymentLog,
+  subscribeOwnerRequests,
+  subscribeUserInspections,
+  subscribeUserVehicles,
+  updateFirestoreInspection,
+  updateFirestoreVehicleMileage,
+  type FirestoreInspectionReport,
+  type FirestoreServiceRequest,
+} from '../services/firestoreService';
+import { useAuth } from '../context/AuthContext';
+import { calculateDistanceKm, estimateEtaMinutes } from '../utils/geo';
+import { compressImageFileToDataUrl } from '../utils/imageUpload';
+import { LiveTrackingMap } from './LiveGoogleMap';
 import { PhoneFrame } from './PhoneFrame';
 import { ResilientImage } from './ResilientImage';
 
@@ -60,6 +87,16 @@ export function InspectionAndGarage({
     'wipers-cabin': false,
   });
   const [quoteApproved, setQuoteApproved] = useState(false);
+  const [quotePayMethod, setQuotePayMethod] = useState<ChargilyMethod>('edahabia');
+  const [quotePaying, setQuotePaying] = useState(false);
+  const [quoteSyncing, setQuoteSyncing] = useState(false);
+  const [quoteCheckout, setQuoteCheckout] = useState<ChargilyCheckoutRecord | null>(null);
+  const [quotePayNotice, setQuotePayNotice] = useState<string | null>(null);
+  const [checkingQuotePay, setCheckingQuotePay] = useState(false);
+  const [firestoreInspections, setFirestoreInspections] = useState<FirestoreInspectionReport[]>([]);
+  const [inspectionPhotoUrl, setInspectionPhotoUrl] = useState<string>('');
+  const [uploadingInspectionPhoto, setUploadingInspectionPhoto] = useState(false);
+  const inspectionPhotoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Screen 04: My Garage, Live Tracking & Digital History state (API-backed)
   const [vehicles, setVehicles] = useState<Vehicle[]>(VEHICLES);
@@ -74,11 +111,13 @@ export function InspectionAndGarage({
   const [newCarPlate, setNewCarPlate] = useState('');
   const [newCarFuel, setNewCarFuel] = useState<'gpl' | 'essence' | 'diesel'>('gpl');
 
+  const { user, authReady } = useAuth();
+  const [liveRequests, setLiveRequests] = useState<FirestoreServiceRequest[]>([]);
   const [trackingStage, setTrackingStage] = useState<0 | 1 | 2 | 3>(1);
   const [driverNotice, setDriverNotice] = useState<string | null>(null);
   const [expandedInvoice, setExpandedInvoice] = useState<string>(HISTORY_RECORDS[0].id);
 
-  const loadVehicles = useCallback(async () => {
+  const loadLocalVehicles = useCallback(async () => {
     setVehiclesLoading(true);
     setVehiclesError(null);
     try {
@@ -97,21 +136,181 @@ export function InspectionAndGarage({
   }, []);
 
   useEffect(() => {
-    loadVehicles();
-  }, [loadVehicles]);
+    if (!authReady) return;
+    if (!user) {
+      setLiveRequests([]);
+      setFirestoreInspections([]);
+      void loadLocalVehicles();
+      return;
+    }
+
+    setVehiclesLoading(true);
+    setVehiclesError(null);
+    const unsubVehicles = subscribeUserVehicles(
+      user.uid,
+      (list) => {
+        setVehicles(list);
+        setVehiclesLoading(false);
+        if (list.length > 0) {
+          setActiveVehicleId((curr) => (list.some((v) => v.id === curr) ? curr : list[0].id));
+        }
+      },
+      (err) => {
+        setVehiclesError(err.message);
+        setVehiclesLoading(false);
+      }
+    );
+
+    const unsubRequests = subscribeOwnerRequests(user.uid, (reqs) => {
+      setLiveRequests(reqs);
+    });
+
+    const unsubInspections = subscribeUserInspections(user.uid, (reports) => {
+      setFirestoreInspections(reports);
+      const latest = reports[0];
+      if (latest) {
+        try {
+          const parsedTiers = JSON.parse(latest.selectedTiersJson) as Record<string, PartTier>;
+          if (parsedTiers && typeof parsedTiers === 'object' && Object.keys(parsedTiers).length > 0) {
+            setSelectedTiers((prev) => ({ ...prev, ...parsedTiers }));
+          }
+        } catch {
+          // Ignore malformed JSON
+        }
+        try {
+          const parsedOpt = JSON.parse(latest.optionalIncludedJson) as Record<string, boolean>;
+          if (parsedOpt && typeof parsedOpt === 'object') {
+            setOptionalIncluded((prev) => ({ ...prev, ...parsedOpt }));
+          }
+        } catch {
+          // Ignore malformed JSON
+        }
+        if (latest.photoUrl) setInspectionPhotoUrl(latest.photoUrl);
+        setQuoteApproved(latest.status === 'approved' || latest.status === 'paid');
+      }
+    });
+
+    return () => {
+      unsubVehicles();
+      unsubRequests();
+      unsubInspections();
+    };
+  }, [authReady, user, loadLocalVehicles]);
+
+  const activeInspection = firestoreInspections[0] || null;
+  const activeQuoteRef = activeInspection?.reference || '#REP-884';
+  const activeQuoteGarage =
+    activeInspection?.garageName ||
+    (isAr ? 'ورشة عباس أوطو — بئر الجير، وهران' : 'Atelier ABBAS AUTO — Bir El Djir, Oran');
+  const activeQuoteVehicle = activeInspection?.vehicleName || 'Renault Symbol 2019 · 114,200 km · GPL';
+  const activeQuotePaid = activeInspection?.status === 'paid' || quoteCheckout?.status === 'paid';
 
   // Calculate Inspection Quote Total live
-  const activeInspectionItems = INSPECTION_ITEMS.filter(
-    (item) => item.mandatory || optionalIncluded[item.id]
+  const computeQuoteTotals = (
+    tiers: Record<string, PartTier>,
+    optional: Record<string, boolean>
+  ) => {
+    const active = INSPECTION_ITEMS.filter((item) => item.mandatory || optional[item.id]);
+    const parts = active.reduce(
+      (sum, item) => sum + item.tiers[tiers[item.id] || 'adaptable'].priceDzd,
+      0
+    );
+    const labor = active.reduce((sum, item) => sum + item.laborDzd, 0);
+    return { parts, labor, grand: parts + labor };
+  };
+
+  const { parts: partsTotalDzd, labor: laborTotalDzd, grand: grandTotalDzd } = computeQuoteTotals(
+    selectedTiers,
+    optionalIncluded
   );
 
-  const partsTotalDzd = activeInspectionItems.reduce((sum, item) => {
-    const tier = selectedTiers[item.id] || 'adaptable';
-    return sum + item.tiers[tier].priceDzd;
-  }, 0);
+  const handleWorkshopPhotoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingInspectionPhoto(true);
+    setQuotePayNotice(null);
+    try {
+      const compressed = await compressImageFileToDataUrl(file);
+      const uploaded = await uploadPhoto(compressed);
+      setInspectionPhotoUrl(uploaded.url);
+      if (user && activeInspection) {
+        await updateFirestoreInspection(activeInspection.id, { photoUrl: uploaded.url });
+      }
+    } catch (err) {
+      setQuotePayNotice(
+        err instanceof Error
+          ? err.message
+          : isAr
+            ? 'تعذر رفع صورة الورشة.'
+            : 'Impossible d’envoyer la photo atelier.'
+      );
+    } finally {
+      setUploadingInspectionPhoto(false);
+    }
+  };
 
-  const laborTotalDzd = activeInspectionItems.reduce((sum, item) => sum + item.laborDzd, 0);
-  const grandTotalDzd = partsTotalDzd + laborTotalDzd;
+  const syncSelectionToFirestore = (
+    nextTiers: Record<string, PartTier>,
+    nextOptional: Record<string, boolean>
+  ) => {
+    if (!user || !activeInspection || activeInspection.status === 'paid') return;
+    const totals = computeQuoteTotals(nextTiers, nextOptional);
+    void updateFirestoreInspection(activeInspection.id, {
+      selectedTiersJson: JSON.stringify(nextTiers),
+      optionalIncludedJson: JSON.stringify(nextOptional),
+      partsTotalDzd: totals.parts,
+      laborTotalDzd: totals.labor,
+      grandTotalDzd: totals.grand,
+    }).catch(() => {});
+  };
+
+  const handleApproveQuote = async () => {
+    setQuoteSyncing(true);
+    setQuoteCheckout(null);
+    setQuotePayNotice(null);
+    try {
+      if (user) {
+        if (activeInspection) {
+          await updateFirestoreInspection(activeInspection.id, {
+            selectedTiersJson: JSON.stringify(selectedTiers),
+            optionalIncludedJson: JSON.stringify(optionalIncluded),
+            partsTotalDzd,
+            laborTotalDzd,
+            grandTotalDzd,
+            status: 'approved',
+          });
+        } else {
+          const created = await createFirestoreInspection({
+            ownerId: user.uid,
+            ownerName: user.displayName || 'ABBAS AUTO Client',
+            vehicleName: vehicles[0]?.name || 'Renault Symbol 2019',
+            garageName: isAr
+              ? 'ورشة عباس أوطو — بئر الجير، وهران'
+              : 'Atelier ABBAS AUTO — Bir El Djir, Oran',
+            photoUrl: inspectionPhotoUrl,
+            selectedTiersJson: JSON.stringify(selectedTiers),
+            optionalIncludedJson: JSON.stringify(optionalIncluded),
+            partsTotalDzd,
+            laborTotalDzd,
+            grandTotalDzd,
+          });
+          await updateFirestoreInspection(created.id, { status: 'approved' });
+        }
+      }
+      setQuoteApproved(true);
+    } catch (err) {
+      setQuotePayNotice(
+        err instanceof Error
+          ? err.message
+          : isAr
+            ? 'تعذر مزامنة الموافقة مع قاعدة البيانات.'
+            : 'Impossible de synchroniser l’approbation.'
+      );
+    } finally {
+      setQuoteSyncing(false);
+    }
+  };
 
   const tierLabels: Record<PartTier, { short: string; full: string }> = {
     origine: {
@@ -133,13 +332,22 @@ export function InspectionAndGarage({
     setSavingVehicle(true);
     setVehiclesError(null);
     try {
-      const added = await createVehicle({
-        name: newCarName.trim(),
-        plate: newCarPlate.trim() || undefined,
-        fuel: newCarFuel,
-      });
-      setVehicles((prev) => [added, ...prev]);
-      setActiveVehicleId(added.id);
+      if (user) {
+        const addedId = await addFirestoreVehicle(user.uid, {
+          name: newCarName.trim(),
+          plate: newCarPlate.trim() || undefined,
+          fuel: newCarFuel,
+        });
+        setActiveVehicleId(addedId);
+      } else {
+        const added = await createVehicle({
+          name: newCarName.trim(),
+          plate: newCarPlate.trim() || undefined,
+          fuel: newCarFuel,
+        });
+        setVehicles((prev) => [added, ...prev]);
+        setActiveVehicleId(added.id);
+      }
       setNewCarName('');
       setNewCarPlate('');
       setShowAddCar(false);
@@ -156,8 +364,12 @@ export function InspectionAndGarage({
     setMutatingVehicleId(car.id);
     setVehiclesError(null);
     try {
-      const updated = await updateVehicle(car.id, { mileageKm: car.mileageKm + 1000 });
-      setVehicles((prev) => prev.map((v) => (v.id === car.id ? updated : v)));
+      if (user) {
+        await updateFirestoreVehicleMileage(car.id, car.mileageKm + 1000);
+      } else {
+        const updated = await updateVehicle(car.id, { mileageKm: car.mileageKm + 1000 });
+        setVehicles((prev) => prev.map((v) => (v.id === car.id ? updated : v)));
+      }
     } catch (err) {
       setVehiclesError(
         err instanceof Error ? err.message : 'تعذر تحديث عداد المسافة.'
@@ -171,14 +383,18 @@ export function InspectionAndGarage({
     setMutatingVehicleId(id);
     setVehiclesError(null);
     try {
-      await deleteVehicle(id);
-      setVehicles((prev) => {
-        const next = prev.filter((v) => v.id !== id);
-        if (activeVehicleId === id && next.length > 0) {
-          setActiveVehicleId(next[0].id);
-        }
-        return next;
-      });
+      if (user) {
+        await deleteFirestoreVehicle(id);
+      } else {
+        await deleteVehicle(id);
+        setVehicles((prev) => {
+          const next = prev.filter((v) => v.id !== id);
+          if (activeVehicleId === id && next.length > 0) {
+            setActiveVehicleId(next[0].id);
+          }
+          return next;
+        });
+      }
     } catch (err) {
       setVehiclesError(
         err instanceof Error ? err.message : 'تعذر حذف السيارة من كراجي.'
@@ -195,106 +411,323 @@ export function InspectionAndGarage({
     { label: isAr ? 'وصلت للورشة' : 'À l’atelier', eta: 'OK' },
   ];
 
-  const truckCoords = [
-    { x: 48, y: 112 },
-    { x: 128, y: 84 },
-    { x: 215, y: 62 },
-    { x: 268, y: 38 },
+  const activeLiveReq = liveRequests.find((r) => r.status !== 'cancelled') || null;
+
+  const simulatedDriverCoords = [
+    { lat: 35.7025, lng: -0.598 },
+    { lat: 35.713, lng: -0.578 },
+    { lat: 35.7225, lng: -0.5624 },
+    { lat: 35.7365, lng: -0.542 },
   ][trackingStage];
 
-  return (
-    <section id="inspection-garage" className="py-20 border-b border-[#E2E7F0] bg-white">
-      <div className="max-w-[1200px] mx-auto px-6">
-        <div className="max-w-2xl mb-12">
-          <p className="text-xs font-medium text-[#E85A50] mb-2">
-            {isAr
-              ? '04. تقرير الفحص الرقمي، كراجي، والتتبع المباشر'
-              : '04. Rapport d’Inspection, Mon Garage & Suivi Live'}
-          </p>
-          <h2 className="text-2xl md:text-3xl font-bold text-[#14182B] tracking-tight">
-            {isAr
-              ? 'شفافية كاملة في اختيار قطع الغيار وإدارة أسطولك العائلي من مكان واحد'
-              : 'Contrôle total sur le devis pièces et gestion complète de vos véhicules'}
-          </h2>
-          <p className="text-sm md:text-base text-[#5A657D] mt-2 leading-relaxed">
-            {isAr
-              ? 'جرّب التبديل بين قطع "أصلي"، "درجة أولى"، و"مستعمل مفحوص" أو تفعيل البنود الاختيارية لملاحظة تحديث التسعيرة بالدينار الجزائري فوراً.'
-              : 'Testez les gammes Origine / 1er choix / Occasion, cochez les options et explorez les onglets Mon Garage, Suivi Live et Historique.'}
-          </p>
-        </div>
+  const liveDriverPos = activeLiveReq
+    ? { lat: activeLiveReq.driverLat, lng: activeLiveReq.driverLng }
+    : simulatedDriverCoords;
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 items-start justify-items-center">
-          {/* ================= PHONE MOCKUP 3: DIGITAL INSPECTION REPORT ================= */}
+  const livePickupPos = activeLiveReq
+    ? { lat: activeLiveReq.pickupLat, lng: activeLiveReq.pickupLng }
+    : { lat: 35.7225, lng: -0.5624 };
+
+  const liveWorkshopPos = activeLiveReq
+    ? { lat: activeLiveReq.dropoffLat, lng: activeLiveReq.dropoffLng }
+    : { lat: 35.7365, lng: -0.542 };
+
+  const liveDistanceKm = activeLiveReq
+    ? calculateDistanceKm(
+        liveDriverPos,
+        activeLiveReq.status === 'awaiting_approval' ? liveWorkshopPos : livePickupPos
+      )
+    : null;
+
+  const liveEtaMinutes =
+    liveDistanceKm !== null ? estimateEtaMinutes(liveDistanceKm) : null;
+
+  const liveUpdatedLabel = activeLiveReq?.updatedAt?.toDate
+    ? activeLiveReq.updatedAt.toDate().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      })
+    : null;
+
+  return (
+    <section id="inspection-garage" className="py-12 md:py-16">
+      <div className="max-w-[1200px] mx-auto px-5 sm:px-6">
+        <motion.div
+          initial={{ opacity: 0, y: 14 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.12 }}
+          transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
+          className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-9"
+        >
+          <div>
+            <p className="text-xs font-semibold text-[#E85A50] tracking-[0.04em]">
+              {isAr ? '02. الورشة الذكية والمتابعة' : '02. Atelier digital & Suivi'}
+            </p>
+            <h2 className="font-display text-2xl md:text-3xl font-extrabold text-[#111528] mt-1">
+              {isAr
+                ? 'تقرير الفحص الرقمي، كراجي والتتبع المباشر'
+                : 'Devis d’inspection, Mon Garage & Suivi Live'}
+            </h2>
+            <p className="text-sm text-[#5A657D] mt-1.5 max-w-2xl leading-relaxed">
+              {isAr
+                ? 'اختر مستوى قطع الغيار ووافق بضغطة واحدة، أو تابع مسار السطحة وأدر سياراتك المسجلة.'
+                : 'Comparez les gammes de pièces, validez votre devis en 1 clic et suivez votre dépannage en direct.'}
+            </p>
+          </div>
+          <span className="text-xs font-medium text-[#5A657D] whitespace-nowrap shrink-0">
+            {isAr ? 'متزامن لحظياً مع الورشة' : 'Synchronisé en direct avec l’atelier'}
+          </span>
+        </motion.div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-stretch">
+          {/* ================= LEFT COLUMN: DIGITAL INSPECTION REPORT ================= */}
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.08 }}
+            transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
+            className="lg:col-span-6 w-full"
+          >
           <PhoneFrame
-            screenCode="SCR-03"
             screenTitle={isAr ? 'تقرير الفحص الرقمي والموافقة' : 'Rapport d’Inspection & Devis'}
-            screenSubtitle={
-              isAr
-                ? 'إلزامي مقابل اختياري + 3 مستويات لقطع الغيار بالدينار الجزائري'
-                : 'Obligatoire vs Optionnel + 3 gammes de pièces en DA'
-            }
             lang={lang}
             darkStatus={true}
             bottomBar={
-              <div className="p-3 bg-white border-t border-[#E2E7F0]">
-                <div className="flex items-center justify-between mb-2 text-xs">
+              <div className="p-3.5 bg-white border-t border-[#111528]/[0.08] space-y-2.5">
+                <div className="flex items-center justify-between text-xs">
                   <span className="text-[#5A657D]">
                     {isAr
                       ? `القطع (${formatDzd(partsTotalDzd, lang)}) + اليد العاملة (${formatDzd(laborTotalDzd, lang)})`
                       : `Pièces (${formatDzd(partsTotalDzd, lang)}) + MO (${formatDzd(laborTotalDzd, lang)})`}
                   </span>
-                  <span className="font-mono font-bold text-sm text-[#14182B] tabular-num">
+                  <span className="font-mono font-bold text-sm text-[#111528] tabular-num">
                     {formatDzd(grandTotalDzd, lang)}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setQuoteApproved((prev) => !prev)}
-                  className={`w-full h-11 rounded-xl text-xs font-bold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 ${
-                    quoteApproved
-                      ? 'bg-[#0F8A5F] text-white'
-                      : 'bg-[#E85A50] hover:bg-[#D1473D] text-white'
-                  }`}
-                >
-                  <Check className="w-4 h-4" aria-hidden="true" />
-                  {quoteApproved
-                    ? isAr
-                      ? 'تم اعتماد التسعيرة — الورشة بدأت الصيانة'
-                      : 'Devis approuvé — Atelier en cours'
-                    : isAr
+
+                {!quoteApproved ? (
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.97 }}
+                    disabled={quoteSyncing}
+                    onClick={() => void handleApproveQuote()}
+                    className="btn-coral-glow w-full h-11 rounded-xl disabled:opacity-60 text-white text-xs font-bold cursor-pointer inline-flex items-center justify-center gap-1.5"
+                  >
+                    {quoteSyncing ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Check className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    {isAr
                       ? 'الموافقة بضغطة واحدة والبدء بالصيانة'
                       : 'Approuver en 1 tap et lancer l’atelier'}
-                </button>
+                  </motion.button>
+                ) : activeQuotePaid ? (
+                  <div className="w-full py-2.5 px-3 rounded-xl bg-[#0F8A5F]/12 border border-[#0F8A5F]/30 text-[#0F8A5F] text-xs font-bold text-center inline-flex items-center justify-center gap-1.5">
+                    <Check className="w-4 h-4" aria-hidden="true" />
+                    <span>
+                      {isAr
+                        ? `تم اعتماد ودفع الفاتورة ${activeQuoteRef} عبر Chargily Pay`
+                        : `Devis ${activeQuoteRef} approuvé et payé via Chargily Pay`}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-[#0F8A5F] inline-flex items-center gap-1">
+                        <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                        {isAr
+                          ? `تم اعتماد ${activeQuoteRef}${activeInspection ? ' (مُزامن)' : ''}`
+                          : `Devis ${activeQuoteRef} approuvé`}
+                      </span>
+                      <div className="inline-flex rounded-lg bg-[#F7F8FA] p-0.5 border border-[#E2E7F0]">
+                        {(['edahabia', 'cib'] as const).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setQuotePayMethod(m)}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase cursor-pointer ${
+                              quotePayMethod === m
+                                ? 'bg-[#192A57] text-white'
+                                : 'text-[#5A657D]'
+                            }`}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {quoteCheckout?.checkoutUrl ? (
+                      <div className="space-y-1.5">
+                        <a
+                          href={quoteCheckout.checkoutUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full h-10 rounded-xl bg-[#0F8A5F] hover:bg-[#0C714E] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                        >
+                          <CreditCard className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>
+                            {isAr ? 'فتح صفحة الدفع Chargily Pay' : 'Ouvrir Chargily Pay'}
+                          </span>
+                          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                        </a>
+                        <button
+                          type="button"
+                          disabled={checkingQuotePay}
+                          onClick={async () => {
+                            setCheckingQuotePay(true);
+                            try {
+                              const latest = await getChargilyCheckoutStatus(
+                                quoteCheckout.checkoutId
+                              );
+                              setQuoteCheckout(latest);
+                              if (user) {
+                                void saveFirestorePaymentLog(user.uid, latest).catch(() => {});
+                              }
+                              if (latest.status === 'paid' && user && activeInspection) {
+                                await updateFirestoreInspection(activeInspection.id, {
+                                  status: 'paid',
+                                });
+                              }
+                            } finally {
+                              setCheckingQuotePay(false);
+                            }
+                          }}
+                          className="w-full h-8 rounded-lg bg-[#F7F8FA] border border-[#E2E7F0] hover:border-[#192A57] text-[#14182B] text-[10px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <RefreshCw
+                            className={`w-3 h-3 ${checkingQuotePay ? 'animate-spin' : ''}`}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {isAr ? 'تحديث حالة الدفع' : 'Vérifier le paiement'}
+                          </span>
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={quotePaying}
+                        onClick={async () => {
+                          setQuotePaying(true);
+                          setQuotePayNotice(null);
+                          try {
+                            const session = await createChargilyCheckout({
+                              orderId: activeInspection?.id || 'rep-884',
+                              orderReference: activeQuoteRef,
+                              amountDzd: grandTotalDzd,
+                              paymentMethod: quotePayMethod,
+                              description: `ABBAS AUTO Atelier · ${activeQuoteRef}`,
+                              locale: lang,
+                            });
+                            setQuoteCheckout(session);
+                            try {
+                              sessionStorage.setItem('abbas_last_checkout_id', session.checkoutId);
+                              if (activeInspection?.id) {
+                                sessionStorage.setItem(
+                                  'abbas_last_inspection_id',
+                                  activeInspection.id
+                                );
+                              }
+                            } catch {
+                              // Ignore storage restrictions
+                            }
+                            if (user) {
+                              void saveFirestorePaymentLog(user.uid, session).catch(() => {});
+                            }
+                          } catch (err) {
+                            setQuotePayNotice(
+                              err instanceof Error
+                                ? err.message
+                                : isAr
+                                  ? 'أضف CHARGILY_SECRET_KEY في إعدادات الخادم لتفعيل الدفع.'
+                                  : 'Ajoutez CHARGILY_SECRET_KEY dans les secrets serveur.'
+                            );
+                          } finally {
+                            setQuotePaying(false);
+                          }
+                        }}
+                        className="w-full h-10 rounded-xl bg-[#192A57] hover:bg-[#1E223D] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        {quotePaying ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <CreditCard className="w-3.5 h-3.5 text-[#E85A50]" aria-hidden="true" />
+                        )}
+                        <span>
+                          {isAr
+                            ? `دفع عبر Chargily (${quotePayMethod === 'edahabia' ? 'الذهبية' : 'CIB'})`
+                            : `Payer via Chargily (${quotePayMethod.toUpperCase()})`}
+                        </span>
+                      </button>
+                    )}
+
+                    {quotePayNotice && (
+                      <p className="text-[10px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 leading-snug">
+                        {quotePayNotice}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             }
           >
             {/* Dark Header + Certified Garage Banner */}
-            <div className="bg-[#1E223D] text-white px-4 pt-3 pb-4">
+            <div className="surface-hero text-white px-5 pt-4 pb-5">
+              <input
+                ref={inspectionPhotoInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                capture="environment"
+                onChange={handleWorkshopPhotoUpload}
+                className="hidden"
+              />
               <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-[11px] text-[#F4A09A] font-medium">
-                    {quoteApproved
+                <div className="min-w-0">
+                  <p className="text-[11px] text-[#F6A59E] font-medium truncate">
+                    {activeQuotePaid
                       ? isAr
-                        ? 'معتمد · قيد التنفيذ'
-                        : 'Approuvé · En cours'
-                      : isAr
-                        ? 'بانتظار الموافقة · #REP-884'
-                        : 'En attente d’approbation · #REP-884'}
+                        ? `مدفوع · ${activeQuoteRef}`
+                        : `Payé · ${activeQuoteRef}`
+                      : quoteApproved
+                        ? isAr
+                          ? `معتمد · قيد التنفيذ (${activeQuoteRef})`
+                          : `Approuvé · En cours (${activeQuoteRef})`
+                        : isAr
+                          ? `بانتظار الموافقة · ${activeQuoteRef}${activeInspection ? ' · حي' : ''}`
+                          : `En attente · ${activeQuoteRef}${activeInspection ? ' · Live' : ''}`}
                   </p>
-                  <h4 className="text-sm font-bold mt-0.5">
-                    {isAr ? 'ورشة عباس أوطو — بئر الجير، وهران' : 'Atelier ABBAS AUTO — Bir El Djir, Oran'}
-                  </h4>
+                  <h4 className="font-display text-sm font-bold mt-0.5 truncate">{activeQuoteGarage}</h4>
                 </div>
-                <div className="w-11 h-11 rounded-lg overflow-hidden border border-white/20 shrink-0">
+                <button
+                  type="button"
+                  disabled={uploadingInspectionPhoto}
+                  onClick={() => inspectionPhotoInputRef.current?.click()}
+                  title={isAr ? 'رفع صورة حقيقية من الورشة' : 'Importer une vraie photo atelier'}
+                  className="relative w-12 h-12 rounded-lg overflow-hidden border border-white/25 shrink-0 cursor-pointer group"
+                >
                   <ResilientImage
-                    src={IMAGES.garageInspection}
-                    alt={isAr ? 'فني الورشة أثناء الفحص الرقمي' : 'Technicien atelier inspection'}
+                    src={inspectionPhotoUrl || IMAGES.garageInspection}
+                    alt={
+                      isAr
+                        ? 'فني الورشة المعتمدة من عباس أوطو يفحص المركبة رقمياً على الرافعة'
+                        : 'Technicien de l’atelier certifié ABBAS AUTO lors de l’inspection digitale sur pont'
+                    }
                     className="w-full h-full object-cover"
                   />
-                </div>
+                  <span className="absolute inset-0 bg-[#1E223D]/55 flex items-center justify-center opacity-85 group-hover:opacity-100 transition-opacity">
+                    {uploadingInspectionPhoto ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-white" aria-hidden="true" />
+                    ) : (
+                      <Camera className="w-4 h-4 text-white" aria-hidden="true" />
+                    )}
+                  </span>
+                </button>
               </div>
-              <p className="text-[11px] text-white/70 mt-2 font-mono tabular-num">
-                Renault Symbol 2019 · 114,200 km · GPL
+              <p className="text-[11px] text-white/70 mt-2 font-mono tabular-num truncate">
+                {activeQuoteVehicle}
               </p>
             </div>
 
@@ -341,8 +774,11 @@ export function InspectionAndGarage({
                                 key={t}
                                 type="button"
                                 onClick={() => {
-                                  setQuoteApproved(false);
-                                  setSelectedTiers((prev) => ({ ...prev, [item.id]: t }));
+                                  if (activeQuotePaid) return;
+                                  const nextTiers = { ...selectedTiers, [item.id]: t };
+                                  setSelectedTiers(nextTiers);
+                                  if (!activeInspection) setQuoteApproved(false);
+                                  syncSelectionToFirestore(nextTiers, optionalIncluded);
                                 }}
                                 className={`py-1.5 px-1 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
                                   isSel
@@ -410,11 +846,14 @@ export function InspectionAndGarage({
                             role="checkbox"
                             aria-checked={included}
                             onClick={() => {
-                              setQuoteApproved(false);
-                              setOptionalIncluded((prev) => ({
-                                ...prev,
-                                [item.id]: !prev[item.id],
-                              }));
+                              if (activeQuotePaid) return;
+                              const nextOptional = {
+                                ...optionalIncluded,
+                                [item.id]: !optionalIncluded[item.id],
+                              };
+                              setOptionalIncluded(nextOptional);
+                              if (!activeInspection) setQuoteApproved(false);
+                              syncSelectionToFirestore(selectedTiers, nextOptional);
                             }}
                             className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 mt-0.5 cursor-pointer transition-colors ${
                               included
@@ -442,8 +881,11 @@ export function InspectionAndGarage({
                                   key={t}
                                   type="button"
                                   onClick={() => {
-                                    setQuoteApproved(false);
-                                    setSelectedTiers((prev) => ({ ...prev, [item.id]: t }));
+                                    if (activeQuotePaid) return;
+                                    const nextTiers = { ...selectedTiers, [item.id]: t };
+                                    setSelectedTiers(nextTiers);
+                                    if (!activeInspection) setQuoteApproved(false);
+                                    syncSelectionToFirestore(nextTiers, optionalIncluded);
                                   }}
                                   className={`py-1 px-1 rounded-md text-[10px] font-semibold cursor-pointer ${
                                     isSel
@@ -464,22 +906,24 @@ export function InspectionAndGarage({
               </div>
             </div>
           </PhoneFrame>
+          </motion.div>
 
-          {/* ================= PHONE MOCKUP 4: MY GARAGE, LIVE TRACKING & HISTORY ================= */}
+          {/* ================= RIGHT COLUMN: MY GARAGE, LIVE TRACKING & HISTORY ================= */}
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.08 }}
+            transition={{ duration: 0.38, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+            className="lg:col-span-6 w-full"
+          >
           <PhoneFrame
-            screenCode="SCR-04"
             screenTitle={isAr ? 'كراجي، التتبع المباشر والسجل' : 'Mon Garage, Suivi Live & Historique'}
-            screenSubtitle={
-              isAr
-                ? 'إدارة عدة سيارات (بنزين/ديزل/GPL) + خريطة السطحة + أرشيف الصيانة'
-                : 'Multi-véhicules (Essence/Diesel/GPL) + carte live + carnet digital'
-            }
             lang={lang}
             darkStatus={true}
           >
-            {/* Dark Navy Header + Segmented Switcher */}
-            <div className="bg-[#1E223D] text-white px-4 pt-3 pb-4">
-              <h4 className="text-sm font-bold mb-3">
+            {/* Dark Navy Header + Animated Segmented Switcher */}
+            <div className="surface-hero text-white px-5 pt-4 pb-5">
+              <h4 className="font-display text-sm font-bold mb-3.5">
                 {garageTab === 'garage'
                   ? isAr
                     ? 'كراجي — سياراتي المسجلة'
@@ -492,7 +936,7 @@ export function InspectionAndGarage({
                       ? 'سجل الصيانة الرقمي'
                       : 'Carnet d’entretien digital'}
               </h4>
-              <div className="grid grid-cols-3 gap-1 p-1 bg-white/10 rounded-xl">
+              <div className="grid grid-cols-3 gap-1 p-1 glass-dark rounded-2xl">
                 {(
                   [
                     { id: 'garage' as const, label: isAr ? 'كراجي' : 'Garage' },
@@ -504,19 +948,35 @@ export function InspectionAndGarage({
                     key={tab.id}
                     type="button"
                     onClick={() => onGarageTabChange(tab.id)}
-                    className={`py-2 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`relative py-2 text-[11px] font-semibold rounded-xl transition-colors cursor-pointer whitespace-nowrap min-h-[38px] ${
                       garageTab === tab.id
-                        ? 'bg-[#E85A50] text-white'
+                        ? 'text-white'
                         : 'text-white/75 hover:text-white'
                     }`}
                   >
-                    {tab.label}
+                    {garageTab === tab.id && (
+                      <motion.span
+                        layoutId="garageSubTabActive"
+                        transition={{ type: 'spring', stiffness: 440, damping: 34 }}
+                        className="absolute inset-0 rounded-xl btn-coral-glow"
+                      />
+                    )}
+                    <span className="relative z-10">{tab.label}</span>
                   </button>
                 ))}
               </div>
             </div>
 
             <div className="p-3.5 space-y-3">
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={garageTab}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                  className="space-y-3"
+                >
               {/* TAB 1: MY GARAGE */}
               {garageTab === 'garage' && (
                 <>
@@ -585,7 +1045,7 @@ export function InspectionAndGarage({
                       </span>
                       <button
                         type="button"
-                        onClick={loadVehicles}
+                        onClick={() => void loadLocalVehicles()}
                         className="font-bold underline shrink-0 cursor-pointer"
                       >
                         {isAr ? 'إعادة' : 'Réessayer'}
@@ -622,9 +1082,9 @@ export function InspectionAndGarage({
                                 setActiveVehicleId(car.id);
                               }
                             }}
-                            className={`w-full text-start rounded-xl p-3.5 border transition-all cursor-pointer ${
+                            className={`w-full text-start rounded-xl p-3.5 border transition-all duration-150 hover:-translate-y-0.5 cursor-pointer ${
                               active
-                                ? 'bg-[#192A57] text-white border-[#192A57]'
+                                ? 'bg-[#192A57] text-white border-[#192A57] shadow-[0_12px_24px_-16px_rgba(25,42,87,0.55)]'
                                 : 'bg-white text-[#14182B] border-[#E2E7F0] hover:border-[#192A57]/40'
                             }`}
                           >
@@ -724,65 +1184,71 @@ export function InspectionAndGarage({
               {/* TAB 2: LIVE MAP TRACKING */}
               {garageTab === 'tracking' && (
                 <>
-                  {/* Stylized Algiers Live Tracking Map */}
-                  <div className="relative h-48 rounded-2xl overflow-hidden border border-[#D8DFE9] bg-[#E5EDF7]">
-                    <svg viewBox="0 0 320 180" className="w-full h-full" aria-hidden="true">
-                      <rect width="320" height="180" fill="#E5EDF7" />
-                      {/* Mediterranean Bay accent at top */}
-                      <path d="M0 0 H320 V24 Q240 36 160 22 T0 30 Z" fill="#C7D9F0" />
-                      {/* Road network */}
-                      <path d="M18 140 Q105 92 195 72 T300 32" stroke="#FFFFFF" strokeWidth="9" fill="none" />
-                      <path d="M90 180 L135 28" stroke="#FFFFFF" strokeWidth="6" fill="none" />
-                      <path d="M0 105 L320 120" stroke="#FFFFFF" strokeWidth="5" fill="none" />
-                      {/* Active coral route line */}
-                      <path
-                        d="M48 112 Q125 84 215 62 T268 38"
-                        stroke="#E85A50"
-                        strokeWidth="4"
-                        strokeDasharray="6 4"
-                        fill="none"
-                      />
-                      {/* Destination Workshop Pin */}
-                      <circle cx="268" cy="38" r="8" fill="#192A57" />
-                      <circle cx="268" cy="38" r="3" fill="#FFFFFF" />
-                      {/* Tow Truck Live Position */}
-                      <circle cx={truckCoords.x} cy={truckCoords.y} r="13" fill="#E85A50" fillOpacity="0.22" />
-                      <circle cx={truckCoords.x} cy={truckCoords.y} r="7" fill="#E85A50" stroke="#FFFFFF" strokeWidth="2" />
-                    </svg>
+                  {/* Live Google Maps Tracking View */}
+                  <LiveTrackingMap
+                    lang={lang}
+                    driverPosition={liveDriverPos}
+                    pickupPosition={livePickupPos}
+                    workshopPosition={liveWorkshopPos}
+                    driverLabel={
+                      activeLiveReq?.assignedDriverName ||
+                      (isAr ? 'أحمد بن علي — سطحة وهران' : 'Ahmed Benali — Plateau Oran')
+                    }
+                    pickupLabel={
+                      activeLiveReq?.locationLabel ||
+                      (isAr ? 'وهران - بئر الجير' : 'Oran - Bir El Djir')
+                    }
+                    workshopLabel={
+                      isAr
+                        ? 'ورشة عباس أوطو — بئر الجير'
+                        : 'Atelier ABBAS AUTO — Bir El Djir'
+                    }
+                  />
 
-                    <div className="absolute top-2.5 inset-x-2.5 flex items-center justify-between gap-2">
-                      <div className="bg-[#1E223D]/95 text-white rounded-lg px-2.5 py-1 text-[10px] font-semibold flex items-center gap-1.5">
-                        <Clock className="w-3 h-3 text-[#E85A50]" aria-hidden="true" />
-                        <span className="font-mono tabular-num">
-                          {isAr
-                            ? `الوصول: ${trackingSteps[trackingStage].eta}`
-                            : `Arrivée : ${trackingSteps[trackingStage].eta}`}
-                        </span>
-                      </div>
-                      <div className="bg-white/95 text-[#14182B] rounded-lg px-2 py-1 text-[10px] font-semibold border border-[#E2E7F0]">
-                        {isAr ? 'وهران - بئر الجير' : 'Oran - Bir El Djir'}
-                      </div>
+                  {/* Status Bar + Live GPS Distance/ETA or Stage Simulator */}
+                  <div className="rounded-xl bg-white border border-[#E2E7F0] p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-[#14182B]">
+                        <Clock className="w-3.5 h-3.5 text-[#E85A50]" aria-hidden="true" />
+                        {activeLiveReq && liveEtaMinutes !== null && liveDistanceKm !== null
+                          ? isAr
+                            ? `${liveEtaMinutes} د · ${liveDistanceKm.toFixed(1)} كم`
+                            : `${liveEtaMinutes} min · ${liveDistanceKm.toFixed(1)} km`
+                          : isAr
+                            ? `الوصول المتوقع: ${trackingSteps[trackingStage].eta}`
+                            : `Arrivée estimée : ${trackingSteps[trackingStage].eta}`}
+                      </span>
+                      <span className="text-[10px] font-mono font-semibold text-[#5A657D] tabular-num" dir="ltr">
+                        {activeLiveReq
+                          ? liveUpdatedLabel
+                            ? `GPS ${liveUpdatedLabel}`
+                            : activeLiveReq.reference
+                          : isAr
+                            ? 'وهران - بئر الجير'
+                            : 'Oran - Bir El Djir'}
+                      </span>
                     </div>
 
-                    {/* Interactive Stage Simulator inside Map */}
-                    <div className="absolute bottom-2 inset-x-2 grid grid-cols-4 gap-1 bg-white/95 backdrop-blur-sm p-1 rounded-xl border border-[#E2E7F0]">
-                      {trackingSteps.map((st, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => setTrackingStage(idx as 0 | 1 | 2 | 3)}
-                          className={`py-1 px-1 rounded-lg text-[9px] font-bold transition-colors cursor-pointer truncate ${
-                            trackingStage === idx
-                              ? 'bg-[#E85A50] text-white'
-                              : idx < trackingStage
-                                ? 'bg-[#0F8A5F]/12 text-[#0F8A5F]'
-                                : 'text-[#5A657D] hover:bg-[#F7F8FA]'
-                          }`}
-                        >
-                          {st.label}
-                        </button>
-                      ))}
-                    </div>
+                    {!activeLiveReq && (
+                      <div className="grid grid-cols-4 gap-1 bg-[#F7F8FA] p-1 rounded-lg">
+                        {trackingSteps.map((st, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setTrackingStage(idx as 0 | 1 | 2 | 3)}
+                            className={`py-1 px-1 rounded-md text-[9px] font-bold transition-colors cursor-pointer truncate ${
+                              trackingStage === idx
+                                ? 'bg-[#E85A50] text-white'
+                                : idx < trackingStage
+                                  ? 'bg-[#0F8A5F]/12 text-[#0F8A5F]'
+                                  : 'text-[#5A657D] hover:bg-white'
+                            }`}
+                          >
+                            {st.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   {/* Driver Card */}
@@ -791,16 +1257,21 @@ export function InspectionAndGarage({
                       <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 border border-[#E2E7F0]">
                         <ResilientImage
                           src={IMAGES.driverAvatar}
-                          alt={isAr ? 'أحمد بن علي — سائق سطحة عباس أوطو' : 'Ahmed Benali — Chauffeur plateau ABBAS AUTO'}
+                          alt={
+                            isAr
+                              ? 'صورة سائق السطحة الهيدروليكية أحمد بن علي بالزي الرسمي لعباس أوطو'
+                              : 'Portrait d’Ahmed Benali, chauffeur de plateau hydraulique ABBAS AUTO en tenue officielle'
+                          }
                           className="w-full h-full object-cover"
                         />
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2">
-                          <p className="text-xs font-bold text-[#14182B]">
-                            {isAr ? 'أحمد بن علي' : 'Ahmed Benali'}
+                          <p className="text-xs font-bold text-[#14182B] truncate">
+                            {activeLiveReq?.assignedDriverName ||
+                              (isAr ? 'أحمد بن علي' : 'Ahmed Benali')}
                           </p>
-                          <span className="font-mono text-[11px] font-bold text-[#D97706] tabular-num">
+                          <span className="font-mono text-[11px] font-bold text-[#D97706] tabular-num shrink-0">
                             4.9 ★
                           </span>
                         </div>
@@ -948,8 +1419,11 @@ export function InspectionAndGarage({
                   })}
                 </div>
               )}
+                </motion.div>
+              </AnimatePresence>
             </div>
           </PhoneFrame>
+          </motion.div>
         </div>
       </div>
     </section>

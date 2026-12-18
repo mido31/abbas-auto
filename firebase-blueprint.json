@@ -1,0 +1,310 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public-safe ABBAS AUTO user profile (non-PII fields only).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "displayName": { "type": "string", "description": "Display name shown in dispatch and bookings." },
+        "role": { "type": "string", "enum": ["owner", "driver"], "description": "Non-privileged account role (admin is stored separately in /admins)." },
+        "wilaya": { "type": "string", "description": "Preferred Algerian wilaya code (e.g., 31, 16, 25)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "wilaya", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII subcollection document (/users/{userId}/private/info).",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email" },
+        "phone": { "type": "string", "description": "Algerian phone number (+213)." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "phone", "updatedAt"]
+    },
+    "DriverUnit": {
+      "title": "DriverUnit",
+      "description": "ABBAS AUTO flatbed tow-truck or mobile mechanic fleet unit.",
+      "type": "object",
+      "properties": {
+        "driverId": { "type": "string" },
+        "uid": { "type": "string", "description": "Assigned driver Firebase Auth UID (or empty string if fleet pool unit)." },
+        "name": { "type": "string" },
+        "truckType": { "type": "string", "enum": ["hydraulic", "standard", "mobile_van"] },
+        "plate": { "type": "string" },
+        "wilaya": { "type": "string" },
+        "available": { "type": "boolean" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["driverId", "uid", "name", "truckType", "plate", "wilaya", "available", "lat", "lng", "updatedAt"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Car registered in a user's My Garage (كراجي).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "name": { "type": "string" },
+        "year": { "type": "integer" },
+        "fuel": { "type": "string", "enum": ["gpl", "essence", "diesel"] },
+        "plate": { "type": "string" },
+        "vin": { "type": "string" },
+        "mileageKm": { "type": "integer" },
+        "nextServiceKm": { "type": "integer" },
+        "bodyType": { "type": "string", "enum": ["sedan", "hatchback", "compact"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "year", "fuel", "plate", "vin", "mileageKm", "nextServiceKm", "bodyType", "createdAt", "updatedAt"]
+    },
+    "ServiceRequest": {
+      "title": "ServiceRequest",
+      "description": "Breakdown towing, mobile mechanic, garage maintenance, or spare parts request.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "reference": { "type": "string" },
+        "serviceType": { "type": "string", "enum": ["towing", "mobile", "garage", "parts"] },
+        "vehicleId": { "type": "string" },
+        "vehicleName": { "type": "string" },
+        "flatbedType": { "type": "string", "enum": ["hydraulic", "standard"] },
+        "wilayaCode": { "type": "string" },
+        "locationLabel": { "type": "string" },
+        "pickupLat": { "type": "number" },
+        "pickupLng": { "type": "number" },
+        "dropoffLat": { "type": "number" },
+        "dropoffLng": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cod", "edahabia", "cib"] },
+        "totalDzd": { "type": "integer" },
+        "status": { "type": "string", "enum": ["searching", "en_route", "awaiting_approval", "completed", "cancelled"] },
+        "assignedDriverId": { "type": "string" },
+        "assignedDriverUid": { "type": "string" },
+        "assignedDriverName": { "type": "string" },
+        "driverLat": { "type": "number" },
+        "driverLng": { "type": "number" },
+        "customerPhone": { "type": "string", "maxLength": 32, "description": "Algerian customer phone number (+213) for driver/admin dispatch alerts." },
+        "conditionPhotos": { "type": "array", "description": "Up to 4 uploaded Step 3 vehicle condition photo URLs (Cloudinary / HTTPS)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "ownerName",
+        "reference",
+        "serviceType",
+        "vehicleId",
+        "vehicleName",
+        "flatbedType",
+        "wilayaCode",
+        "locationLabel",
+        "pickupLat",
+        "pickupLng",
+        "dropoffLat",
+        "dropoffLng",
+        "paymentMethod",
+        "totalDzd",
+        "status",
+        "assignedDriverId",
+        "assignedDriverUid",
+        "assignedDriverName",
+        "driverLat",
+        "driverLng",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InspectionReport": {
+      "title": "InspectionReport",
+      "description": "Digital workshop inspection quote synced live between partner garages and the vehicle owner for 1-tap approval and Chargily payment.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "reference": { "type": "string" },
+        "vehicleName": { "type": "string" },
+        "garageName": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending_approval", "approved", "paid"] },
+        "photoUrl": { "type": "string" },
+        "selectedTiersJson": { "type": "string" },
+        "optionalIncludedJson": { "type": "string" },
+        "partsTotalDzd": { "type": "integer" },
+        "laborTotalDzd": { "type": "integer" },
+        "grandTotalDzd": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "ownerName",
+        "reference",
+        "vehicleName",
+        "garageName",
+        "status",
+        "photoUrl",
+        "selectedTiersJson",
+        "optionalIncludedJson",
+        "partsTotalDzd",
+        "laborTotalDzd",
+        "grandTotalDzd",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentLog": {
+      "title": "PaymentLog",
+      "description": "Permanent Chargily Pay (Edahabia / CIB) checkout & verified confirmation record synced to Firestore.",
+      "type": "object",
+      "properties": {
+        "checkoutId": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_-]{4,80}$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "orderId": { "type": "string", "maxLength": 80 },
+        "orderReference": { "type": "string", "maxLength": 40 },
+        "amountDzd": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["edahabia", "cib"] },
+        "mode": { "type": "string", "enum": ["test", "live"] },
+        "status": { "type": "string", "enum": ["pending", "paid", "failed", "canceled", "expired"] },
+        "description": { "type": "string", "maxLength": 160 },
+        "paidAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "checkoutId",
+        "ownerId",
+        "orderId",
+        "orderReference",
+        "amountDzd",
+        "paymentMethod",
+        "mode",
+        "status",
+        "description",
+        "paidAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NotificationLog": {
+      "title": "NotificationLog",
+      "description": "Permanent +213 WhatsApp / SMS customer alert audit log synced to Firestore (masked phone).",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "maxLength": 128 },
+        "phoneMasked": { "type": "string", "maxLength": 32 },
+        "channel": { "type": "string", "enum": ["whatsapp", "sms"] },
+        "event": { "type": "string", "enum": ["dispatched", "arrived", "quote_ready", "completed"] },
+        "reference": { "type": "string", "maxLength": 32 },
+        "message": { "type": "string", "maxLength": 400 },
+        "deliveryMode": { "type": "string", "enum": ["twilio", "direct_link"] },
+        "providerSid": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "senderId",
+        "phoneMasked",
+        "channel",
+        "event",
+        "reference",
+        "message",
+        "deliveryMode",
+        "providerSid",
+        "createdAt"
+      ]
+    },
+    "ScannerReport": {
+      "title": "ScannerReport",
+      "description": "OBD2 diagnostic scan booking and official digital diagnostic report with DTC fault codes and health score.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 80 },
+        "vehicleId": { "type": "string", "maxLength": 64 },
+        "vehicleName": { "type": "string", "maxLength": 80 },
+        "scanType": { "type": "string", "enum": ["quick_scan", "pre_purchase", "mobile_emergency"] },
+        "wilayaCode": { "type": "string", "maxLength": 10 },
+        "locationLabel": { "type": "string", "maxLength": 140 },
+        "preferredSlot": { "type": "string", "maxLength": 64 },
+        "customerPhone": { "type": "string", "maxLength": 32 },
+        "paymentMethod": { "type": "string", "enum": ["cod", "edahabia", "cib"] },
+        "healthScore": { "type": "integer" },
+        "systemsStatus": { "type": "object", "description": "Per-system diagnostic health statuses (engine, abs, electrical, airbag)." },
+        "dtcCodes": { "type": "array", "description": "Bounded list of up to 12 diagnostic trouble codes recorded by scanner." },
+        "totalDzd": { "type": "integer" },
+        "reference": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["booked", "in_progress", "completed", "paid", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "ownerName",
+        "vehicleId",
+        "vehicleName",
+        "scanType",
+        "wilayaCode",
+        "locationLabel",
+        "preferredSlot",
+        "customerPhone",
+        "paymentMethod",
+        "healthScore",
+        "systemsStatus",
+        "dtcCodes",
+        "totalDzd",
+        "reference",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "auth": {
+    "providers": ["google.com"]
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Non-PII user profiles for ABBAS AUTO owners and drivers."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": "UserPrivateInfo",
+      "description": "Private PII subcollection accessible only to the owning user or an admin."
+    },
+    "/admins/{userId}": {
+      "schema": "UserProfile",
+      "description": "Trusted admin allowlist managed exclusively by admins."
+    },
+    "/drivers/{driverId}": {
+      "schema": "DriverUnit",
+      "description": "Tow-truck and mobile mechanic fleet units."
+    },
+    "/vehicles/{vehicleId}": {
+      "schema": "Vehicle",
+      "description": "Vehicles stored in My Garage scoped to ownerId."
+    },
+    "/requests/{requestId}": {
+      "schema": "ServiceRequest",
+      "description": "Live breakdown, towing, and maintenance dispatch requests."
+    },
+    "/inspections/{inspectionId}": {
+      "schema": "InspectionReport",
+      "description": "Partner garage digital inspection quotes synced live to the vehicle owner."
+    },
+    "/payments/{checkoutId}": {
+      "schema": "PaymentLog",
+      "description": "Verified Chargily Pay (Edahabia / CIB) checkout & confirmation receipts scoped to ownerId or admin."
+    },
+    "/notifications/{notificationId}": {
+      "schema": "NotificationLog",
+      "description": "Immutable +213 WhatsApp and SMS alert logs scoped to senderId or admin."
+    },
+    "/scannerReports/{reportId}": {
+      "schema": "ScannerReport",
+      "description": "OBD2 scanner bookings and official digital diagnostic reports scoped to ownerId or admin."
+    }
+  }
+}

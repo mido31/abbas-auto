@@ -1,12 +1,31 @@
+import heroFlatbedWebp from '../assets/images/abbas_hero_flatbed_1797444251452.webp';
+import heroFlatbedJpg from '../assets/images/abbas_hero_flatbed_1797444251452.jpg';
+import garageInspectionWebp from '../assets/images/abbas_garage_inspection_1797444277250.webp';
+import garageInspectionJpg from '../assets/images/abbas_garage_inspection_1797444277250.jpg';
+import carConditionFrontWebp from '../assets/images/abbas_condition_sedan_1797444253613.webp';
+import carConditionFrontJpg from '../assets/images/abbas_condition_sedan_1797444253613.jpg';
+import sparePartsKitWebp from '../assets/images/abbas_spare_parts_oem_1797444253271.webp';
+import sparePartsKitJpg from '../assets/images/abbas_spare_parts_oem_1797444253271.jpg';
+import driverAvatarWebp from '../assets/images/abbas_driver_portrait_1797444253445.webp';
+import driverAvatarJpg from '../assets/images/abbas_driver_portrait_1797444253445.jpg';
+
 export type Lang = 'ar' | 'fr';
 
 export const IMAGES = {
-  heroFlatbed: '/src/assets/images/hero_spare_dz_flatbed_1795893118897.jpg',
-  garageInspection: '/src/assets/images/garage_certified_inspection_1795893118973.jpg',
-  carConditionFront: '/src/assets/images/car_condition_front_1795893120914.jpg',
-  sparePartsKit: '/src/assets/images/spare_parts_oem_kit_1795893121289.jpg',
-  driverAvatar: '/src/assets/images/driver_avatar_karim_1795893121996.jpg',
+  heroFlatbed: heroFlatbedWebp,
+  garageInspection: garageInspectionWebp,
+  carConditionFront: carConditionFrontWebp,
+  sparePartsKit: sparePartsKitWebp,
+  driverAvatar: driverAvatarWebp,
 } as const;
+
+export const IMAGES_JPG_FALLBACK: Record<string, string> = {
+  [heroFlatbedWebp]: heroFlatbedJpg,
+  [garageInspectionWebp]: garageInspectionJpg,
+  [carConditionFrontWebp]: carConditionFrontJpg,
+  [sparePartsKitWebp]: sparePartsKitJpg,
+  [driverAvatarWebp]: driverAvatarJpg,
+};
 
 export interface BilingualText {
   ar: string;
@@ -45,6 +64,10 @@ export interface WilayaPoint {
   etaMin: number;
   distanceKm: number;
   baseTowingDzd: number;
+  lat: number;
+  lng: number;
+  workshopLat: number;
+  workshopLng: number;
   x: number; // percentage on map SVG
   y: number;
 }
@@ -195,6 +218,10 @@ export const WILAYA_POINTS: WilayaPoint[] = [
     etaMin: 11,
     distanceKm: 6.2,
     baseTowingDzd: 3200,
+    lat: 35.7225,
+    lng: -0.5624,
+    workshopLat: 35.7365,
+    workshopLng: -0.542,
     x: 26,
     y: 58,
   },
@@ -206,6 +233,10 @@ export const WILAYA_POINTS: WilayaPoint[] = [
     etaMin: 12,
     distanceKm: 6.8,
     baseTowingDzd: 3400,
+    lat: 36.7469,
+    lng: 3.0405,
+    workshopLat: 36.758,
+    workshopLng: 3.0588,
     x: 52,
     y: 42,
   },
@@ -217,6 +248,10 @@ export const WILAYA_POINTS: WilayaPoint[] = [
     etaMin: 16,
     distanceKm: 11.2,
     baseTowingDzd: 4100,
+    lat: 36.7222,
+    lng: 3.1829,
+    workshopLat: 36.734,
+    workshopLng: 3.162,
     x: 72,
     y: 50,
   },
@@ -228,6 +263,10 @@ export const WILAYA_POINTS: WilayaPoint[] = [
     etaMin: 14,
     distanceKm: 8.5,
     baseTowingDzd: 3600,
+    lat: 35.6478,
+    lng: -0.624,
+    workshopLat: 35.7365,
+    workshopLng: -0.542,
     x: 36,
     y: 72,
   },
@@ -239,6 +278,10 @@ export const WILAYA_POINTS: WilayaPoint[] = [
     etaMin: 18,
     distanceKm: 10.1,
     baseTowingDzd: 3900,
+    lat: 36.2564,
+    lng: 6.5656,
+    workshopLat: 36.279,
+    workshopLng: 6.591,
     x: 78,
     y: 28,
   },

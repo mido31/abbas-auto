@@ -1,7 +1,15 @@
 node_modules/
 build/
 dist/
+dev-dist/
 coverage/
+.gmp_cache/
+uploads/
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+*adminsdk*.json
+*service-account*.json
 .DS_Store
 *.log
 .env*

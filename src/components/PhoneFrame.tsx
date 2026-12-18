@@ -4,12 +4,13 @@ import type { Lang } from '../data/abbasAutoData';
 
 interface PhoneFrameProps {
   children: ReactNode;
-  screenCode: string;
+  screenCode?: string;
   screenTitle: string;
   screenSubtitle?: string;
   lang: Lang;
   darkStatus?: boolean;
   bottomBar?: ReactNode;
+  variant?: 'app' | 'mockup';
 }
 
 export function PhoneFrame({
@@ -20,13 +21,27 @@ export function PhoneFrame({
   lang,
   darkStatus = true,
   bottomBar,
+  variant = 'app',
 }: PhoneFrameProps) {
+  if (variant === 'app') {
+    return (
+      <div className="flex flex-col w-full h-full">
+        <div className="w-full flex flex-col flex-1 rounded-3xl surface-card overflow-hidden">
+          <div className="flex-1 bg-[#F7F8FC]">{children}</div>
+          {bottomBar && <div className="shrink-0">{bottomBar}</div>}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col items-center w-full">
       {/* Clean unboxed editorial screen header above mockup */}
       <div className="w-full max-w-[384px] mb-3 flex items-baseline justify-between gap-3">
         <div>
-          <p className="text-xs font-mono text-[#5A657D] tabular-num">{screenCode}</p>
+          {screenCode && (
+            <p className="text-xs font-mono text-[#5A657D] tabular-num">{screenCode}</p>
+          )}
           <h3 className="text-base font-bold text-[#14182B]">{screenTitle}</h3>
           {screenSubtitle && (
             <p className="text-xs text-[#5A657D] mt-0.5">{screenSubtitle}</p>

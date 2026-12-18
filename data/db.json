@@ -104,5 +104,20 @@
       "status": "en_route",
       "createdAt": "2026-12-06T09:15:00.000Z"
     }
+  ],
+  "payments": [],
+  "notifications": [
+    {
+      "id": "ntf-dce104ff",
+      "phone": "+213554128904",
+      "channel": "whatsapp",
+      "event": "dispatched",
+      "reference": "#AA-TEST",
+      "message": "عباس أوطو (#AA-TEST): تم تأكيد إرسال السطحة لسيارتك Renault Symbol. السائق Ahmed Benali في الطريق إليك (الوصول خلال 8 د).",
+      "deliveryMode": "direct_link",
+      "whatsappUrl": "https://wa.me/213554128904?text=%D8%B9%D8%A8%D8%A7%D8%B3%20%D8%A3%D9%88%D8%B7%D9%88%20(%23AA-TEST)%3A%20%D8%AA%D9%85%20%D8%AA%D8%A3%D9%83%D9%8A%D8%AF%20%D8%A5%D8%B1%D8%B3%D8%A7%D9%84%20%D8%A7%D9%84%D8%B3%D8%B7%D8%AD%D8%A9%20%D9%84%D8%B3%D9%8A%D8%A7%D8%B1%D8%AA%D9%83%20Renault%20Symbol.%20%D8%A7%D9%84%D8%B3%D8%A7%D8%A6%D9%82%20Ahmed%20Benali%20%D9%81%D9%8A%20%D8%A7%D9%84%D8%B7%D8%B1%D9%8A%D9%82%20%D8%A5%D9%84%D9%8A%D9%83%20(%D8%A7%D9%84%D9%88%D8%B5%D9%88%D9%84%20%D8%AE%D9%84%D8%A7%D9%84%208%20%D8%AF).",
+      "smsUrl": "sms:+213554128904?body=%D8%B9%D8%A8%D8%A7%D8%B3%20%D8%A3%D9%88%D8%B7%D9%88%20(%23AA-TEST)%3A%20%D8%AA%D9%85%20%D8%AA%D8%A3%D9%83%D9%8A%D8%AF%20%D8%A5%D8%B1%D8%B3%D8%A7%D9%84%20%D8%A7%D9%84%D8%B3%D8%B7%D8%AD%D8%A9%20%D9%84%D8%B3%D9%8A%D8%A7%D8%B1%D8%AA%D9%83%20Renault%20Symbol.%20%D8%A7%D9%84%D8%B3%D8%A7%D8%A6%D9%82%20Ahmed%20Benali%20%D9%81%D9%8A%20%D8%A7%D9%84%D8%B7%D8%B1%D9%8A%D9%82%20%D8%A5%D9%84%D9%8A%D9%83%20(%D8%A7%D9%84%D9%88%D8%B5%D9%88%D9%84%20%D8%AE%D9%84%D8%A7%D9%84%208%20%D8%AF).",
+      "createdAt": "2026-12-09T18:39:05.721Z"
+    }
   ]
 }

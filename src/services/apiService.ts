@@ -1,3 +1,4 @@
+import { auth } from '../firebase';
 import type { Vehicle } from '../data/abbasAutoData';
 
 export type ServiceType = 'towing' | 'mobile' | 'garage' | 'parts';
@@ -49,13 +50,21 @@ export class ApiError extends Error {
   }
 }
 
-const API_BASE = import.meta.env.VITE_API_URL || '/api';
+const rawApiBase =
+  typeof import.meta.env.VITE_API_URL === 'string'
+    ? import.meta.env.VITE_API_URL.trim().replace(/\/+$/, '')
+    : '';
+const API_BASE = /^(\/|https?:\/\/)/i.test(rawApiBase) ? rawApiBase : '/api';
 
 async function requestJson<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const token = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => null) : null;
+  const authHeader: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+
   const response = await fetch(`${API_BASE}${endpoint}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
+      ...authHeader,
       ...(options.headers || {}),
     },
   });
@@ -136,3 +145,183 @@ export async function deleteServiceRequest(id: string): Promise<{ deleted: boole
     method: 'DELETE',
   });
 }
+
+// ================= CHARGILY PAY V2 (EDAHABIA / CIB) =================
+export type ChargilyMethod = 'edahabia' | 'cib';
+export type ChargilyStatus = 'pending' | 'paid' | 'failed' | 'canceled' | 'expired';
+
+export interface ChargilyConfigInfo {
+  configured: boolean;
+  mode: 'test' | 'live';
+}
+
+export interface ChargilyCheckoutRecord {
+  checkoutId: string;
+  orderId: string;
+  orderReference: string;
+  amountDzd: number;
+  paymentMethod: ChargilyMethod;
+  mode: 'test' | 'live';
+  status: ChargilyStatus;
+  checkoutUrl: string;
+  description: string;
+  createdAt: string;
+  updatedAt: string;
+  paidAt?: string;
+}
+
+export interface CreateChargilyCheckoutPayload {
+  orderId: string;
+  orderReference: string;
+  amountDzd: number;
+  paymentMethod: ChargilyMethod;
+  description?: string;
+  locale?: 'ar' | 'fr' | 'en';
+}
+
+export async function getChargilyConfig(): Promise<ChargilyConfigInfo> {
+  return requestJson<ChargilyConfigInfo>('/payments/chargily/config');
+}
+
+export async function createChargilyCheckout(
+  payload: CreateChargilyCheckoutPayload
+): Promise<ChargilyCheckoutRecord> {
+  const res = await requestJson<{ data: ChargilyCheckoutRecord }>(
+    '/payments/chargily/checkout',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+  return res.data;
+}
+
+export async function getChargilyCheckoutStatus(
+  checkoutId: string
+): Promise<ChargilyCheckoutRecord> {
+  const res = await requestJson<{ data: ChargilyCheckoutRecord }>(
+    `/payments/chargily/status/${encodeURIComponent(checkoutId)}`
+  );
+  return res.data;
+}
+
+// ================= REAL PHOTO UPLOADS =================
+export interface UploadStorageConfig {
+  provider: 'cloudinary' | 'local_ephemeral';
+  persistent: boolean;
+}
+
+export interface UploadedPhotoRecord {
+  url: string;
+  filename: string;
+  sizeBytes: number;
+  mimeType: string;
+  storage?: 'cloudinary' | 'local_ephemeral';
+  uploadedAt: string;
+}
+
+export async function getUploadStorageConfig(): Promise<UploadStorageConfig> {
+  return requestJson<UploadStorageConfig>('/uploads/config');
+}
+
+export async function uploadPhoto(dataUrl: string): Promise<UploadedPhotoRecord> {
+  const res = await requestJson<{ data: UploadedPhotoRecord }>('/uploads/photo', {
+    method: 'POST',
+    body: JSON.stringify({ dataUrl }),
+  });
+  return res.data;
+}
+
+// ================= WHATSAPP / SMS ALERTS (+213) =================
+export type NotificationChannel = 'whatsapp' | 'sms';
+export type NotificationEvent = 'dispatched' | 'arrived' | 'quote_ready' | 'completed';
+
+export interface NotificationConfigInfo {
+  twilioSmsConfigured: boolean;
+  twilioWhatsappConfigured: boolean;
+}
+
+export interface NotificationRecord {
+  id: string;
+  phone: string;
+  channel: NotificationChannel;
+  event: NotificationEvent;
+  reference: string;
+  message: string;
+  deliveryMode: 'twilio' | 'direct_link';
+  providerSid?: string;
+  whatsappUrl: string;
+  smsUrl: string;
+  createdAt: string;
+}
+
+export interface SendNotificationPayload {
+  phone: string;
+  channel: NotificationChannel;
+  event: NotificationEvent;
+  lang: 'ar' | 'fr';
+  reference: string;
+  vehicleName: string;
+  driverName?: string;
+  etaMinutes?: number;
+  totalDzd?: number;
+  customMessage?: string;
+}
+
+export async function getNotificationConfig(): Promise<NotificationConfigInfo> {
+  return requestJson<NotificationConfigInfo>('/notifications/config');
+}
+
+export async function getNotificationHistory(): Promise<NotificationRecord[]> {
+  const res = await requestJson<{ data: NotificationRecord[] }>('/notifications');
+  return res.data;
+}
+
+export async function sendAlgerianNotification(
+  payload: SendNotificationPayload
+): Promise<NotificationRecord> {
+  const res = await requestJson<{ data: NotificationRecord }>('/notifications/send', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return res.data;
+}
+
+// ================= OBD2 SCANNER & AI DTC ANALYSIS =================
+export type ScannerSeverity = 'healthy' | 'warning' | 'critical';
+
+export interface DtcRecommendedPart {
+  name: string;
+  category: string;
+  urgency: 'immediate' | 'soon' | 'routine';
+}
+
+export interface DtcAnalysisResult {
+  code: string;
+  title: string;
+  severity: ScannerSeverity;
+  explanation: string;
+  likelyCauses: string[];
+  recommendedParts: DtcRecommendedPart[];
+  canDriveSafely: {
+    safe: boolean;
+    note: string;
+  };
+}
+
+export interface AnalyzeDtcPayload {
+  code?: string;
+  imageUrl?: string;
+  vehicleInfo: string;
+  lang: 'ar' | 'fr';
+}
+
+export async function analyzeObdDtc(payload: AnalyzeDtcPayload): Promise<DtcAnalysisResult> {
+  const res = await requestJson<{ data: DtcAnalysisResult }>('/scanner/analyze-dtc', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return res.data;
+}
+
+

@@ -1,0 +1,592 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net — Default Deny Everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'abbas65mismos@gmail.com'
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidLat(val) {
+      return val is number && val >= -90 && val <= 90;
+    }
+
+    function isValidLng(val) {
+      return val is number && val >= -180 && val <= 180;
+    }
+
+    function isValidAdminDoc(data) {
+      return data.keys().hasAll(['email', 'grantedAt'])
+        && data.keys().hasOnly(['email', 'grantedAt'])
+        && isNonEmptyString(data.email, 160)
+        && data.grantedAt is timestamp;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'wilaya', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'wilaya', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && isNonEmptyString(data.displayName, 80)
+        && data.role in ['owner', 'driver']
+        && isNonEmptyString(data.wilaya, 10)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateInfo(data) {
+      return data.keys().hasAll(['email', 'phone', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'phone', 'updatedAt'])
+        && isNonEmptyString(data.email, 160)
+        && isBoundedString(data.phone, 32)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDriver(data, driverId) {
+      return data.keys().hasAll([
+          'driverId', 'uid', 'name', 'truckType', 'plate', 'wilaya',
+          'available', 'lat', 'lng', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'driverId', 'uid', 'name', 'truckType', 'plate', 'wilaya',
+          'available', 'lat', 'lng', 'updatedAt'
+        ])
+        && data.driverId == driverId
+        && isBoundedString(data.uid, 128)
+        && isNonEmptyString(data.name, 80)
+        && data.truckType in ['hydraulic', 'standard', 'mobile_van']
+        && isNonEmptyString(data.plate, 32)
+        && isNonEmptyString(data.wilaya, 10)
+        && data.available is bool
+        && isValidLat(data.lat)
+        && isValidLng(data.lng)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVehicle(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'year', 'fuel', 'plate', 'vin',
+          'mileageKm', 'nextServiceKm', 'bodyType', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'year', 'fuel', 'plate', 'vin',
+          'mileageKm', 'nextServiceKm', 'bodyType', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.name, 80)
+        && data.year is int && data.year >= 1970 && data.year <= 2035
+        && data.fuel in ['gpl', 'essence', 'diesel']
+        && isNonEmptyString(data.plate, 32)
+        && isBoundedString(data.vin, 32)
+        && data.mileageKm is int && data.mileageKm >= 0 && data.mileageKm <= 2000000
+        && data.nextServiceKm is int && data.nextServiceKm >= 0 && data.nextServiceKm <= 2500000
+        && data.bodyType in ['sedan', 'hatchback', 'compact']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPhotoList(listVal) {
+      return listVal is list
+        && listVal.size() <= 4
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 300))
+        && (listVal.size() <= 1 || (listVal[1] is string && listVal[1].size() <= 300))
+        && (listVal.size() <= 2 || (listVal[2] is string && listVal[2].size() <= 300))
+        && (listVal.size() <= 3 || (listVal[3] is string && listVal[3].size() <= 300));
+    }
+
+    function isValidServiceRequest(data) {
+      return data.keys().hasAll([
+          'ownerId', 'ownerName', 'reference', 'serviceType', 'vehicleId',
+          'vehicleName', 'flatbedType', 'wilayaCode', 'locationLabel',
+          'pickupLat', 'pickupLng', 'dropoffLat', 'dropoffLng',
+          'paymentMethod', 'totalDzd', 'status',
+          'assignedDriverId', 'assignedDriverUid', 'assignedDriverName',
+          'driverLat', 'driverLng', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ownerName', 'reference', 'serviceType', 'vehicleId',
+          'vehicleName', 'flatbedType', 'wilayaCode', 'locationLabel',
+          'pickupLat', 'pickupLng', 'dropoffLat', 'dropoffLng',
+          'paymentMethod', 'totalDzd', 'status',
+          'assignedDriverId', 'assignedDriverUid', 'assignedDriverName',
+          'driverLat', 'driverLng', 'customerPhone', 'conditionPhotos',
+          'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.ownerName, 80)
+        && isNonEmptyString(data.reference, 32)
+        && data.serviceType in ['towing', 'mobile', 'garage', 'parts']
+        && isNonEmptyString(data.vehicleId, 64)
+        && isNonEmptyString(data.vehicleName, 80)
+        && data.flatbedType in ['hydraulic', 'standard']
+        && isNonEmptyString(data.wilayaCode, 10)
+        && isNonEmptyString(data.locationLabel, 140)
+        && isValidLat(data.pickupLat)
+        && isValidLng(data.pickupLng)
+        && isValidLat(data.dropoffLat)
+        && isValidLng(data.dropoffLng)
+        && data.paymentMethod in ['cod', 'edahabia', 'cib']
+        && data.totalDzd is int && data.totalDzd >= 0 && data.totalDzd <= 5000000
+        && data.status in ['searching', 'en_route', 'awaiting_approval', 'completed', 'cancelled']
+        && isBoundedString(data.assignedDriverId, 64)
+        && isBoundedString(data.assignedDriverUid, 128)
+        && isBoundedString(data.assignedDriverName, 80)
+        && isValidLat(data.driverLat)
+        && isValidLng(data.driverLng)
+        && (!('customerPhone' in data) || isBoundedString(data.customerPhone, 32))
+        && (!('conditionPhotos' in data) || isValidPhotoList(data.conditionPhotos))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDriverStatusTransition(oldStatus, newStatus) {
+      return (oldStatus == newStatus)
+        || (oldStatus == 'searching' && newStatus == 'en_route')
+        || (oldStatus == 'en_route' && newStatus == 'awaiting_approval')
+        || (oldStatus == 'awaiting_approval' && newStatus == 'completed');
+    }
+
+    function isValidInspectionReport(data) {
+      return data.keys().hasAll([
+          'ownerId', 'ownerName', 'reference', 'vehicleName', 'garageName',
+          'status', 'photoUrl', 'selectedTiersJson', 'optionalIncludedJson',
+          'partsTotalDzd', 'laborTotalDzd', 'grandTotalDzd', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ownerName', 'reference', 'vehicleName', 'garageName',
+          'status', 'photoUrl', 'selectedTiersJson', 'optionalIncludedJson',
+          'partsTotalDzd', 'laborTotalDzd', 'grandTotalDzd', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.ownerName, 80)
+        && isNonEmptyString(data.reference, 32)
+        && isNonEmptyString(data.vehicleName, 80)
+        && isNonEmptyString(data.garageName, 120)
+        && data.status in ['pending_approval', 'approved', 'paid']
+        && isBoundedString(data.photoUrl, 300)
+        && isBoundedString(data.selectedTiersJson, 1000)
+        && isBoundedString(data.optionalIncludedJson, 1000)
+        && data.partsTotalDzd is int && data.partsTotalDzd >= 0 && data.partsTotalDzd <= 5000000
+        && data.laborTotalDzd is int && data.laborTotalDzd >= 0 && data.laborTotalDzd <= 5000000
+        && data.grandTotalDzd is int && data.grandTotalDzd >= 0 && data.grandTotalDzd <= 5000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOwnerInspectionTransition(oldStatus, newStatus) {
+      return (oldStatus == 'pending_approval' && newStatus in ['pending_approval', 'approved'])
+        || (oldStatus == 'approved' && newStatus in ['approved', 'paid'])
+        || (oldStatus == 'paid' && newStatus == 'paid');
+    }
+
+    function isValidPaymentLog(data, checkoutId) {
+      return data.keys().hasAll([
+          'checkoutId', 'ownerId', 'orderId', 'orderReference', 'amountDzd',
+          'paymentMethod', 'mode', 'status', 'description', 'paidAtIso',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'checkoutId', 'ownerId', 'orderId', 'orderReference', 'amountDzd',
+          'paymentMethod', 'mode', 'status', 'description', 'paidAtIso',
+          'createdAt', 'updatedAt'
+        ])
+        && data.checkoutId == checkoutId
+        && checkoutId.matches('^[a-zA-Z0-9_\\-]{4,80}$')
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.orderId, 80)
+        && isNonEmptyString(data.orderReference, 40)
+        && data.amountDzd is int && data.amountDzd >= 50 && data.amountDzd <= 5000000
+        && data.paymentMethod in ['edahabia', 'cib']
+        && data.mode in ['test', 'live']
+        && data.status in ['pending', 'paid', 'failed', 'canceled', 'expired']
+        && isBoundedString(data.description, 160)
+        && isBoundedString(data.paidAtIso, 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotificationLog(data) {
+      return data.keys().hasAll([
+          'senderId', 'phoneMasked', 'channel', 'event', 'reference',
+          'message', 'deliveryMode', 'providerSid', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'senderId', 'phoneMasked', 'channel', 'event', 'reference',
+          'message', 'deliveryMode', 'providerSid', 'createdAt'
+        ])
+        && isNonEmptyString(data.senderId, 128)
+        && isNonEmptyString(data.phoneMasked, 32)
+        && data.channel in ['whatsapp', 'sms']
+        && data.event in ['dispatched', 'arrived', 'quote_ready', 'completed']
+        && isNonEmptyString(data.reference, 32)
+        && isNonEmptyString(data.message, 400)
+        && data.deliveryMode in ['twilio', 'direct_link']
+        && isBoundedString(data.providerSid, 64)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSystemsStatus(sys) {
+      return sys is map
+        && sys.keys().hasAll(['engine', 'abs', 'electrical', 'airbag'])
+        && sys.keys().hasOnly(['engine', 'abs', 'electrical', 'airbag'])
+        && sys.engine in ['healthy', 'warning', 'critical', 'pending']
+        && sys.abs in ['healthy', 'warning', 'critical', 'pending']
+        && sys.electrical in ['healthy', 'warning', 'critical', 'pending']
+        && sys.airbag in ['healthy', 'warning', 'critical', 'pending'];
+    }
+
+    function isValidDtcCodeList(listVal) {
+      return listVal is list
+        && listVal.size() <= 12
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 24))
+        && (listVal.size() <= 1 || (listVal[1] is string && listVal[1].size() <= 24))
+        && (listVal.size() <= 2 || (listVal[2] is string && listVal[2].size() <= 24))
+        && (listVal.size() <= 3 || (listVal[3] is string && listVal[3].size() <= 24));
+    }
+
+    function isValidScannerReport(data) {
+      return data.keys().hasAll([
+          'ownerId', 'ownerName', 'vehicleId', 'vehicleName', 'scanType',
+          'wilayaCode', 'locationLabel', 'preferredSlot', 'customerPhone',
+          'paymentMethod', 'healthScore', 'systemsStatus', 'dtcCodes',
+          'totalDzd', 'reference', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ownerName', 'vehicleId', 'vehicleName', 'scanType',
+          'wilayaCode', 'locationLabel', 'preferredSlot', 'customerPhone',
+          'paymentMethod', 'healthScore', 'systemsStatus', 'dtcCodes',
+          'totalDzd', 'reference', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.ownerName, 80)
+        && isNonEmptyString(data.vehicleId, 64)
+        && isNonEmptyString(data.vehicleName, 80)
+        && data.scanType in ['quick_scan', 'pre_purchase', 'mobile_emergency']
+        && isNonEmptyString(data.wilayaCode, 10)
+        && isNonEmptyString(data.locationLabel, 140)
+        && isBoundedString(data.preferredSlot, 64)
+        && isBoundedString(data.customerPhone, 32)
+        && data.paymentMethod in ['cod', 'edahabia', 'cib']
+        && data.healthScore is int && data.healthScore >= 0 && data.healthScore <= 100
+        && isValidSystemsStatus(data.systemsStatus)
+        && isValidDtcCodeList(data.dtcCodes)
+        && data.totalDzd is int && data.totalDzd >= 0 && data.totalDzd <= 5000000
+        && isNonEmptyString(data.reference, 32)
+        && data.status in ['booked', 'in_progress', 'completed', 'paid', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 1. Non-PII User Profiles
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isOwner(userId) || isAdmin());
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // Isolated Private PII Subcollection
+      match /private/{docId} {
+        allow get: if isValidId(userId) && docId == 'info' && (isOwner(userId) || isAdmin());
+        allow list: if false;
+        allow create, update: if isValidId(userId)
+          && docId == 'info'
+          && isValidPrivateInfo(incoming())
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin());
+        allow delete: if isValidId(userId) && docId == 'info' && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // 2. Trusted Admin Allowlist
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow delete: if isValidId(userId) && isAdmin();
+      allow create, update: if isValidId(userId)
+        && isValidAdminDoc(incoming())
+        && incoming().grantedAt == request.time
+        && isAdmin();
+    }
+
+    // 3. Tow-Truck & Mechanic Fleet Roster (No PII)
+    match /drivers/{driverId} {
+      allow get: if isValidId(driverId) && isVerifiedUser();
+      allow list: if isVerifiedUser();
+      allow create: if isValidId(driverId)
+        && isValidDriver(incoming(), driverId)
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidId(driverId)
+        && isValidDriver(incoming(), driverId)
+        && incoming().driverId == existing().driverId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isVerifiedUser()
+            && existing().uid != ''
+            && existing().uid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'available', 'lat', 'lng', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(driverId) && isAdmin();
+    }
+
+    // 4. My Garage Vehicles (Owner-scoped)
+    match /vehicles/{vehicleId} {
+      allow get: if isValidId(vehicleId) && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(vehicleId)
+        && isVerifiedUser()
+        && isValidVehicle(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(vehicleId)
+        && isValidVehicle(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+      allow delete: if isValidId(vehicleId) && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+    }
+
+    // 5. Breakdown & Maintenance Dispatch Requests
+    match /requests/{requestId} {
+      allow get: if isValidId(requestId) && (
+        isAdmin()
+        || (isVerifiedUser() && (
+          existing().ownerId == request.auth.uid
+          || (existing().assignedDriverUid != '' && existing().assignedDriverUid == request.auth.uid)
+        ))
+      );
+      allow list: if isAdmin()
+        || (isVerifiedUser() && (
+          existing().ownerId == request.auth.uid
+          || (existing().assignedDriverUid != '' && existing().assignedDriverUid == request.auth.uid)
+        ));
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidServiceRequest(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'searching'
+        && incoming().assignedDriverId == ''
+        && incoming().assignedDriverUid == ''
+        && incoming().assignedDriverName == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isValidServiceRequest(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().reference == existing().reference
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isVerifiedUser()
+            && existing().status != 'completed'
+            && existing().status != 'cancelled'
+            && (
+              (
+                existing().assignedDriverUid != ''
+                && existing().assignedDriverUid == request.auth.uid
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'status', 'driverLat', 'driverLng', 'updatedAt'
+                ])
+                && isValidDriverStatusTransition(existing().status, incoming().status)
+              )
+              || (
+                existing().ownerId == request.auth.uid
+                && existing().status == 'searching'
+                && incoming().status == 'cancelled'
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'status', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(requestId) && (
+        isAdmin()
+        || (isVerifiedUser() && existing().ownerId == request.auth.uid && existing().status == 'searching')
+      );
+    }
+
+    // 6. Partner Garage Digital Inspection Reports (Live Sync)
+    match /inspections/{inspectionId} {
+      allow get: if isValidId(inspectionId) && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(inspectionId)
+        && isVerifiedUser()
+        && isValidInspectionReport(incoming())
+        && (isAdmin() || incoming().ownerId == request.auth.uid)
+        && incoming().status == 'pending_approval'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(inspectionId)
+        && isValidInspectionReport(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().reference == existing().reference
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isVerifiedUser()
+            && existing().ownerId == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'photoUrl', 'selectedTiersJson', 'optionalIncludedJson',
+              'partsTotalDzd', 'laborTotalDzd', 'grandTotalDzd',
+              'status', 'updatedAt'
+            ])
+            && isValidOwnerInspectionTransition(existing().status, incoming().status)
+          )
+        );
+      allow delete: if isValidId(inspectionId) && isAdmin();
+    }
+
+    // 7. Chargily Pay Permanent Receipts & Payment Logs
+    match /payments/{checkoutId} {
+      allow get: if isValidId(checkoutId) && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(checkoutId)
+        && isVerifiedUser()
+        && isValidPaymentLog(incoming(), checkoutId)
+        && (isAdmin() || incoming().ownerId == request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(checkoutId)
+        && isValidPaymentLog(incoming(), checkoutId)
+        && incoming().checkoutId == existing().checkoutId
+        && incoming().ownerId == existing().ownerId
+        && incoming().orderId == existing().orderId
+        && incoming().amountDzd == existing().amountDzd
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isVerifiedUser()
+            && existing().ownerId == request.auth.uid
+            && existing().status != 'paid'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'paidAtIso', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(checkoutId) && isAdmin();
+    }
+
+    // 8. +213 WhatsApp & SMS Notification Audit Logs (Immutable, Masked Phone)
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (isAdmin() || (isVerifiedUser() && existing().senderId == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && existing().senderId == request.auth.uid);
+      allow create: if isValidId(notificationId)
+        && isVerifiedUser()
+        && isValidNotificationLog(incoming())
+        && incoming().senderId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    // 9. OBD2 Car Scanner Bookings & Digital Diagnostic Reports
+    match /scannerReports/{reportId} {
+      allow get: if isValidId(reportId) && isVerifiedUser() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+      allow create: if isValidId(reportId)
+        && isVerifiedUser()
+        && isValidScannerReport(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().ownerId == request.auth.uid
+            && incoming().status == 'booked'
+            && incoming().healthScore == 0
+            && incoming().totalDzd == 0
+            && incoming().dtcCodes.size() == 0
+            && incoming().systemsStatus.engine == 'pending'
+            && incoming().systemsStatus.abs == 'pending'
+            && incoming().systemsStatus.electrical == 'pending'
+            && incoming().systemsStatus.airbag == 'pending'
+          )
+        );
+      allow update: if isValidId(reportId)
+        && isValidScannerReport(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().reference == existing().reference
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isVerifiedUser()
+            && existing().ownerId == request.auth.uid
+            && existing().status == 'booked'
+            && incoming().status == 'cancelled'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+  }
+}
